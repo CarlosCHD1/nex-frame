@@ -1,0 +1,526 @@
+#!/usr/bin/env node
+/**
+ * Nex-Frame — servidor local.
+ *
+ * Sem dependencias: serve a interface, salva as imagens/pacotes em ./exports
+ * e abre a pasta no Explorer quando o app pede.
+ *
+ *   node server.mjs            (abre o navegador)
+ *   node server.mjs --no-open  (nao abre o navegador)
+ *   PORT=5000 node server.mjs  (porta fixa)
+ */
+import { createServer } from 'node:http';
+import { mkdir, readFile, writeFile, stat, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { exec, execFile } from 'node:child_process';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const EXPORTS_DIR = path.join(ROOT, 'exports');
+const OPEN_BROWSER = !process.argv.includes('--no-open');
+const HOST = process.env.HOST || '0.0.0.0';
+const START_PORT = Number(process.env.PORT) || 4317;
+const MAX_BODY = 512 * 1024 * 1024; // 512 MB
+let listeningPort = START_PORT;
+
+function lanUrls(port) {
+  const urls = [];
+  const interfaces = os.networkInterfaces();
+  const skip = /vEthernet|WSL|Hyper-V|VirtualBox|VMware|Loopback|Bluetooth|Tailscale|ZeroTier/i;
+  for (const [name, addresses] of Object.entries(interfaces)) {
+    if (skip.test(name)) continue;
+    for (const address of addresses || []) {
+      if (address.family === 'IPv4' && !address.internal) {
+        urls.push({ name, url: `http://${address.address}:${port}` });
+      }
+    }
+  }
+  return urls;
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+};
+
+function sendJson(res, status, payload) {
+  const body = Buffer.from(JSON.stringify(payload));
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error('Payload muito grande'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function sanitizeName(value) {
+  const clean = String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 110);
+  return clean || `export-${Date.now()}`;
+}
+
+/* ---------------------------------------------------------
+   ZIP (metodo store, sem dependencias)
+   --------------------------------------------------------- */
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let value = n;
+    for (let k = 0; k < 8; k += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    table[n] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buffer.length; i += 1) crc = CRC_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makeZip(entries) {
+  const now = new Date();
+  const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() / 2) & 0x1f);
+  const dosDate = (((now.getFullYear() - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const data = entry.data;
+    const crc = crc32(data);
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+    locals.push(local, name, data);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(dosTime, 12);
+    central.writeUInt16LE(dosDate, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+
+    offset += 30 + name.length + data.length;
+  }
+
+  const centralSize = centrals.reduce((total, part) => total + part.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...locals, ...centrals, end]);
+}
+
+async function listFiles(dir, base = dir) {
+  const result = [];
+  const items = await readdir(dir, { withFileTypes: true });
+  items.sort((a, b) => a.name.localeCompare(b.name));
+  for (const item of items) {
+    const full = path.join(dir, item.name);
+    if (item.isDirectory()) result.push(...(await listFiles(full, base)));
+    else if (item.isFile()) result.push({ name: path.relative(base, full).split(path.sep).join('/'), full });
+  }
+  return result;
+}
+
+function insideExports(dir) {
+  return path.normalize(dir).startsWith(EXPORTS_DIR + path.sep);
+}
+
+async function serveStatic(req, res, pathname) {
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('URL invalida');
+    return;
+  }
+  if (relative === '/') relative = '/index.html';
+  const target = path.normalize(path.join(PUBLIC_DIR, relative));
+  if (!target.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Acesso negado');
+    return;
+  }
+  try {
+    const info = await stat(target);
+    if (info.isDirectory()) throw new Error('diretorio');
+    const data = await readFile(target);
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': data.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Nao encontrado');
+  }
+}
+
+async function handleExport(req, res) {
+  const raw = await readBody(req);
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+
+  const folder = sanitizeName(payload?.folderName);
+  const files = Array.isArray(payload?.files) ? payload.files : [];
+  if (!files.length) {
+    sendJson(res, 400, { ok: false, error: 'Nenhum arquivo enviado' });
+    return;
+  }
+
+  const dir = path.join(EXPORTS_DIR, folder);
+  await mkdir(dir, { recursive: true });
+
+  const written = [];
+  for (const file of files) {
+    const rel = String(file?.path || '').replace(/\\/g, '/');
+    const target = path.normalize(path.join(dir, rel));
+    if (!target.startsWith(dir + path.sep)) {
+      sendJson(res, 400, { ok: false, error: `Caminho invalido: ${rel}` });
+      return;
+    }
+    await mkdir(path.dirname(target), { recursive: true });
+    const data = Buffer.from(String(file?.base64 || ''), 'base64');
+    await writeFile(target, data);
+    written.push(rel);
+  }
+
+  sendJson(res, 200, { ok: true, dir, folder, files: written });
+}
+
+function revealFolder(dir, callback) {
+  if (process.platform === 'win32') {
+    // O Explorer costuma sair com codigo 1 mesmo abrindo a pasta.
+    // So tratamos como falha um erro de spawn (codigo em texto, ex.: EPERM).
+    execFile('explorer.exe', [dir], (error) => {
+      if (error && typeof error.code === 'string') callback(error);
+      else callback(null);
+    });
+    return;
+  }
+  const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
+  execFile(command, [dir], (error) => callback(error || null));
+}
+
+async function handleOpenFolder(req, res) {
+  const raw = await readBody(req);
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+
+  const fileParam = payload?.file ? path.normalize(String(payload.file)) : '';
+  let dir = path.normalize(String(payload?.dir || ''));
+
+  if (fileParam) {
+    if (!insideExports(fileParam)) {
+      sendJson(res, 400, { ok: false, error: 'Arquivo fora de exports' });
+      return;
+    }
+    const fileInfo = await stat(fileParam).catch(() => null);
+    if (!fileInfo || !fileInfo.isFile()) {
+      sendJson(res, 404, { ok: false, error: 'Arquivo nao encontrado', file: fileParam });
+      return;
+    }
+    dir = path.dirname(fileParam);
+  } else {
+    if (!insideExports(dir)) {
+      sendJson(res, 400, { ok: false, error: 'Pasta fora de exports' });
+      return;
+    }
+    const info = await stat(dir).catch(() => null);
+    if (!info || !info.isDirectory()) {
+      sendJson(res, 404, { ok: false, error: 'Pasta nao encontrada', dir });
+      return;
+    }
+  }
+
+  revealFolder(dir, (error) => {
+    if (error) sendJson(res, 500, { ok: false, error: error.message, dir });
+    else sendJson(res, 200, { ok: true, dir });
+  });
+}
+
+async function handleExportImage(req, res) {
+  const raw = await readBody(req);
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+
+  const baseName = String(payload?.name || '').replace(/\.png$/i, '');
+  const name = `${sanitizeName(baseName)}.png`;
+  const base64 = String(payload?.base64 || '');
+  if (!base64) {
+    sendJson(res, 400, { ok: false, error: 'Imagem vazia' });
+    return;
+  }
+  const data = Buffer.from(base64, 'base64');
+  if (data.length < 100) {
+    sendJson(res, 400, { ok: false, error: 'Imagem invalida' });
+    return;
+  }
+
+  let file = path.join(EXPORTS_DIR, name);
+  let counter = 2;
+  while (await stat(file).then(() => true).catch(() => false)) {
+    file = path.join(EXPORTS_DIR, name.replace(/\.png$/i, `-${counter}.png`));
+    counter += 1;
+    if (counter > 1000) break;
+  }
+  await writeFile(file, data);
+  sendJson(res, 200, { ok: true, file, dir: EXPORTS_DIR, bytes: data.length });
+}
+
+async function handleFile(req, res, url) {
+  const file = path.normalize(String(url.searchParams.get('path') || ''));
+  if (!insideExports(file)) {
+    sendJson(res, 403, { ok: false, error: 'Arquivo fora de exports' });
+    return;
+  }
+  const info = await stat(file).catch(() => null);
+  if (!info || !info.isFile()) {
+    sendJson(res, 404, { ok: false, error: 'Arquivo nao encontrado' });
+    return;
+  }
+  const data = await readFile(file);
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Content-Disposition': `attachment; filename="${path.basename(file).replace(/[^a-zA-Z0-9._-]/g, '-')}"`,
+    'Cache-Control': 'no-store',
+  });
+  if (req.method === 'HEAD') res.end();
+  else res.end(data);
+}
+
+async function handleDownload(req, res, url) {
+  const raw = url.searchParams.get('dir') || url.searchParams.get('folder') || '';
+  const dir = path.isAbsolute(raw)
+    ? path.normalize(raw)
+    : path.normalize(path.join(EXPORTS_DIR, sanitizeName(raw)));
+
+  if (!insideExports(dir)) {
+    sendJson(res, 403, { ok: false, error: 'Pasta fora de exports' });
+    return;
+  }
+  const info = await stat(dir).catch(() => null);
+  if (!info || !info.isDirectory()) {
+    sendJson(res, 404, { ok: false, error: 'Pasta nao encontrada' });
+    return;
+  }
+
+  const files = await listFiles(dir);
+  if (!files.length) {
+    sendJson(res, 404, { ok: false, error: 'Pasta vazia' });
+    return;
+  }
+
+  const entries = [];
+  for (const file of files) {
+    entries.push({ name: file.name, data: await readFile(file.full) });
+  }
+  const zip = makeZip(entries);
+  const filename = `${path.basename(dir)}.zip`.replace(/[^a-zA-Z0-9._-]/g, '-');
+
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Length': zip.length,
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+  });
+  if (req.method === 'HEAD') res.end();
+  else res.end(zip);
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const pathname = url.pathname;
+
+  if (pathname === '/api/ping') {
+    sendJson(res, 200, {
+      ok: true,
+      app: 'Nex-Frame',
+      exports: EXPORTS_DIR,
+      host: HOST,
+      port: listeningPort,
+      lan: lanUrls(listeningPort),
+    });
+    return;
+  }
+  if (pathname === '/api/export' && req.method === 'POST') {
+    await handleExport(req, res);
+    return;
+  }
+  if (pathname === '/api/export-image' && req.method === 'POST') {
+    await handleExportImage(req, res);
+    return;
+  }
+  if (pathname === '/api/open-folder' && req.method === 'POST') {
+    await handleOpenFolder(req, res);
+    return;
+  }
+  if (pathname === '/api/download' && (req.method === 'GET' || req.method === 'HEAD')) {
+    await handleDownload(req, res, url);
+    return;
+  }
+  if (pathname === '/api/file' && (req.method === 'GET' || req.method === 'HEAD')) {
+    await handleFile(req, res, url);
+    return;
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    await serveStatic(req, res, pathname);
+    return;
+  }
+  res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Metodo nao permitido');
+}
+
+function start(port, tries = 25) {
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      handle(req, res).catch((error) => {
+        const status = error?.status || 500;
+        if (!res.headersSent) sendJson(res, status, { ok: false, error: error.message });
+        else res.end();
+      });
+    });
+    server.once('error', (error) => {
+      if (error.code === 'EADDRINUSE' && tries > 0) {
+        resolve(start(port + 1, tries - 1));
+      } else {
+        reject(error);
+      }
+    });
+    server.listen(port, HOST, () => resolve({ server, port }));
+  });
+}
+
+await mkdir(EXPORTS_DIR, { recursive: true });
+const { port } = await start(START_PORT);
+listeningPort = port;
+const url = `http://127.0.0.1:${port}`;
+const lans = lanUrls(port);
+
+console.log('');
+console.log('  Nex-Frame');
+console.log('  ---------------------------------------------');
+console.log(`  Neste PC:  ${url}`);
+if (HOST !== '127.0.0.1') {
+  if (lans.length) {
+    console.log('  Celular/tablet:');
+    lans.forEach((entry) => console.log(`    ${entry.url}  (${entry.name})`));
+  } else {
+    console.log('  Celular/tablet: nenhuma rede local encontrada');
+  }
+  console.log('  Use apenas em uma rede confiavel.');
+}
+console.log(`  Arquivos:  ${EXPORTS_DIR}`);
+console.log('  Se o celular nao conectar, permita o Node.js no firewall quando o Windows perguntar.');
+console.log('  Feche esta janela (ou Ctrl+C) para encerrar.');
+console.log('');
+
+if (OPEN_BROWSER) {
+  setTimeout(() => {
+    const command =
+      process.platform === 'win32'
+        ? `start "" "${url}"`
+        : process.platform === 'darwin'
+          ? `open "${url}"`
+          : `xdg-open "${url}"`;
+    try {
+      // o callback evita que uma falha ao abrir o navegador derrube o servidor
+      const child = exec(command, () => {});
+      child.on('error', () => {});
+    } catch {
+      console.log(`  Abra manualmente: ${url}`);
+    }
+  }, 350);
+}

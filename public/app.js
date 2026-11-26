@@ -1,0 +1,2641 @@
+/* =========================================================
+   Nex-Frame — aplicação
+   Tudo roda no navegador. Os arquivos de exportação são
+   gravados pelo server.mjs em ./exports.
+   ========================================================= */
+
+(function () {
+  'use strict';
+
+  /* ---------------------------------------------------------
+     Helpers
+     --------------------------------------------------------- */
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const pad = (value) => String(value).padStart(2, '0');
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  function fmt(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`;
+  }
+
+  function fmtDate(iso) {
+    try {
+      return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    } catch {
+      return iso;
+    }
+  }
+
+  function stampNow() {
+    const now = new Date();
+    return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  }
+
+  function slug(value) {
+    return (
+      String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9._-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '')
+        .slice(0, 80) || 'feedback'
+    );
+  }
+
+  function waitEvent(target, name, timeout = 1500) {
+    return new Promise((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        target.removeEventListener(name, finish);
+        resolve();
+      };
+      target.addEventListener(name, finish, { once: true });
+      setTimeout(finish, timeout);
+    });
+  }
+
+  function dataUrlToBytes(dataUrl) {
+    const comma = String(dataUrl).indexOf(',');
+    if (comma < 0) throw new Error('Imagem inválida');
+    const binary = atob(String(dataUrl).slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  const encoder = new TextEncoder();
+
+  /* ---------------------------------------------------------
+     Elementos
+     --------------------------------------------------------- */
+
+  const els = {
+    video: $('#video'),
+    player: $('#player'),
+    playerWrap: $('#playerWrap'),
+    playerEmpty: $('#playerEmpty'),
+    playerFile: $('#playerFile'),
+    playerFileName: $('#playerFileName'),
+    playBtn: $('#playBtn'),
+    seek: $('#seek'),
+    markers: $('#markers'),
+    timeLabel: $('#timeLabel'),
+    muteBtn: $('#muteBtn'),
+    fsBtn: $('#fsBtn'),
+    captureBtn: $('#captureBtn'),
+    openVideoBtn: $('#openVideoBtn'),
+    openVideoBtn2: $('#openVideoBtn2'),
+    videoInput: $('#videoInput'),
+    exportBtn: $('#exportBtn'),
+
+    feedbackPanel: $('#feedbackPanel'),
+    panelEmpty: $('#panelEmpty'),
+    panelBody: $('#panelBody'),
+    frameTimeBadge: $('#frameTimeBadge'),
+    timeBadgeText: $('#timeBadgeText'),
+    discardDraftBtn: $('#discardDraftBtn'),
+
+    frameCanvas: $('#frameCanvas'),
+    frameBox: $('#frameBox'),
+    undoBtn: $('#undoBtn'),
+    clearBtn: $('#clearBtn'),
+    colors: $('#colors'),
+    sentiment: $('#sentiment'),
+
+    noteText: $('#noteText'),
+    micBtn: $('#micBtn'),
+    micStatus: $('#micStatus'),
+    micStatusText: $('#micStatusText'),
+
+    refZone: $('#refZone'),
+    refBtn: $('#refBtn'),
+    refInput: $('#refInput'),
+    refList: $('#refList'),
+
+    saveFeedbackBtn: $('#saveFeedbackBtn'),
+    saveFeedbackLabel: $('#saveFeedbackLabel'),
+    saveHint: $('#saveHint'),
+
+    feedbackList: $('#feedbackList'),
+    listEmpty: $('#listEmpty'),
+    countPill: $('#countPill'),
+    clearAllBtn: $('#clearAllBtn'),
+    saveStatus: $('#saveStatus'),
+    saveStatusText: $('#saveStatusText'),
+
+    exportModal: $('#exportModal'),
+    exportTitle: $('#exportTitle'),
+    exportSummary: $('#exportSummary'),
+    exportPath: $('#exportPath'),
+    exportPathText: $('#exportPathText'),
+    copyPathBtn: $('#copyPathBtn'),
+    exportPreview: $('#exportPreview'),
+    exportPreviewWrap: $('#exportPreviewWrap'),
+    copyPromptBtn: $('#copyPromptBtn'),
+    openFolderBtn: $('#openFolderBtn'),
+    downloadImageLink: $('#downloadImageLink'),
+    downloadPackageBtn: $('#downloadPackageBtn'),
+    downloadHint: $('#downloadHint'),
+    downloadFallback: $('#downloadFallback'),
+    frameHint: $('#frameHint'),
+    openTabLink: $('#openTabLink'),
+    closeModalBtn: $('#closeModalBtn'),
+
+    deviceBtn: $('#deviceBtn'),
+    deviceModal: $('#deviceModal'),
+    deviceList: $('#deviceList'),
+    closeDeviceBtn: $('#closeDeviceBtn'),
+
+    dictationHint: $('#dictationHint'),
+
+    confirmModal: $('#confirmModal'),
+    confirmTitle: $('#confirmTitle'),
+    confirmText: $('#confirmText'),
+    confirmOk: $('#confirmOk'),
+    confirmCancel: $('#confirmCancel'),
+
+    lightbox: $('#lightbox'),
+    lightboxImg: $('#lightboxImg'),
+    lightboxCaption: $('#lightboxCaption'),
+    lightboxClose: $('#lightboxClose'),
+
+    toasts: $('#toasts'),
+  };
+
+  const state = {
+    file: null,
+    objectUrl: null,
+    duration: 0,
+    width: 0,
+    height: 0,
+    projectKey: null,
+    feedbacks: [],
+    draft: null,
+    frameImg: null,
+    frameToken: 0,
+    tool: 'pen',
+    color: '#FF4D0D',
+    drawing: null,
+    scrubbing: false,
+    lastExport: null,
+    lan: [],
+    mic: { recognition: null, listening: false },
+  };
+
+  /* ---------------------------------------------------------
+     Toasts e confirmação
+     --------------------------------------------------------- */
+
+  function toast(message, options = {}) {
+    const kind = options.kind || '';
+    const icon = options.icon || (kind === 'error' ? 'i-x' : kind === 'warn' ? 'i-info' : 'i-check');
+
+    // um aviso por vez: evita empilhar sobre os feedbacks
+    els.toasts.innerHTML = '';
+
+    const element = document.createElement('div');
+    element.className = 'toast' + (kind ? ` toast--${kind}` : '');
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#${icon}`);
+    svg.append(use);
+
+    const span = document.createElement('span');
+    span.textContent = message;
+    element.append(svg, span);
+
+    els.toasts.append(element);
+    requestAnimationFrame(() => element.classList.add('show'));
+    setTimeout(() => {
+      element.classList.remove('show');
+      setTimeout(() => element.remove(), 280);
+    }, options.duration || 4200);
+  }
+
+  let confirmResolver = null;
+
+  function confirmDialog({ title = 'Tem certeza?', message = '', confirm = 'Confirmar', cancel = 'Cancelar', danger = false } = {}) {
+    if (confirmResolver) {
+      confirmResolver(false);
+      confirmResolver = null;
+    }
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
+      els.confirmTitle.textContent = title;
+      els.confirmText.textContent = message;
+      els.confirmOk.textContent = confirm;
+      els.confirmCancel.textContent = cancel;
+      els.confirmOk.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
+      els.confirmModal.hidden = false;
+      setTimeout(() => els.confirmOk.focus(), 30);
+    });
+  }
+
+  function settleConfirm(value) {
+    els.confirmModal.hidden = true;
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    if (resolve) resolve(Boolean(value));
+  }
+
+  /* ---------------------------------------------------------
+     Estado salvo (IndexedDB)
+     --------------------------------------------------------- */
+
+  const DB = {
+    _promise: null,
+    open() {
+      if (!this._promise) {
+        this._promise = new Promise((resolve, reject) => {
+          if (!('indexedDB' in window)) {
+            reject(new Error('IndexedDB indisponível'));
+            return;
+          }
+          const request = indexedDB.open('framefix', 1);
+          request.onupgradeneeded = () => {
+            const db = request.result;
+            if (!db.objectStoreNames.contains('projects')) {
+              db.createObjectStore('projects', { keyPath: 'key' });
+            }
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      }
+      return this._promise;
+    },
+    async get(key) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction('projects', 'readonly');
+        const request = transaction.objectStore('projects').get(key);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+    },
+    async put(value) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction('projects', 'readwrite');
+        transaction.objectStore('projects').put(value);
+        transaction.oncomplete = () => resolve(true);
+        transaction.onerror = () => reject(transaction.error);
+      });
+    },
+  };
+
+  function setSaveStatus(text, ok = true) {
+    els.saveStatus.hidden = false;
+    els.saveStatusText.textContent = text;
+    els.saveStatus.classList.toggle('is-busy', /salvando/i.test(text));
+    els.saveStatus.classList.toggle('is-error', !ok);
+  }
+
+  let persistSeq = 0;
+
+  async function persist() {
+    if (!state.projectKey) return;
+    const seq = (persistSeq += 1);
+    setSaveStatus('salvando…');
+    try {
+      await DB.put({
+        key: state.projectKey,
+        video: state.file,
+        feedbacks: state.feedbacks,
+        updatedAt: new Date().toISOString(),
+      });
+      if (seq === persistSeq) setSaveStatus(state.feedbacks.length ? 'salvo' : 'novo projeto');
+    } catch (error) {
+      console.warn(error);
+      setSaveStatus('falha ao salvar', false);
+      if (String(error && error.name) === 'QuotaExceededError') {
+        toast('O navegador ficou sem espaço local. Exporte o pacote e limpe o projeto.', { kind: 'error', icon: 'i-x' });
+      }
+    }
+  }
+
+  async function restoreProject() {
+    if (!state.projectKey) return;
+    try {
+      const project = await DB.get(state.projectKey);
+      if (!project || !Array.isArray(project.feedbacks) || !project.feedbacks.length) {
+        setSaveStatus('novo projeto');
+        return;
+      }
+      state.feedbacks = project.feedbacks;
+      renderList();
+      setSaveStatus('salvo');
+      toast(`Projeto retomado com ${state.feedbacks.length} feedback(s).`, { icon: 'i-undo' });
+    } catch (error) {
+      console.warn(error);
+      setSaveStatus('sem salvar local', false);
+    }
+  }
+
+  /* ---------------------------------------------------------
+     Vídeo
+     --------------------------------------------------------- */
+
+  function updatePlayIcon() {
+    const playing = Boolean(state.file) && !els.video.paused;
+    const use = els.playBtn.querySelector('use');
+    if (use) use.setAttribute('href', playing ? '#i-pause' : '#i-play');
+    els.playBtn.setAttribute('aria-label', playing ? 'Pausar' : 'Reproduzir');
+    els.playBtn.title = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
+  }
+
+  function updateMuteIcon() {
+    const use = els.muteBtn.querySelector('use');
+    if (use) use.setAttribute('href', els.video.muted ? '#i-mute' : '#i-volume');
+    els.muteBtn.setAttribute('aria-label', els.video.muted ? 'Ativar som' : 'Silenciar');
+  }
+
+  function updateTimeLabel() {
+    els.timeLabel.textContent = `${fmt(els.video.currentTime)} / ${fmt(state.duration)}`;
+  }
+
+  function syncSeek() {
+    const duration = state.duration || 0;
+    const current = clamp(els.video.currentTime || 0, 0, duration || 0);
+    els.seek.value = String(current);
+    els.seek.style.setProperty('--pct', duration ? `${(current / duration) * 100}%` : '0%');
+    updateTimeLabel();
+  }
+
+  function togglePlay() {
+    if (!state.file) {
+      els.videoInput.click();
+      return;
+    }
+    if (els.video.paused) els.video.play().catch(() => toast('Não consegui dar play neste vídeo.', { kind: 'error' }));
+    else els.video.pause();
+  }
+
+  function step(delta) {
+    if (!state.file) return;
+    els.video.pause();
+    const duration = state.duration || 0;
+    els.video.currentTime = clamp((els.video.currentTime || 0) + delta, 0, Math.max(0, duration - 0.001));
+    syncSeek();
+  }
+
+  async function openVideo(file) {
+    if (!file) return;
+    const name = file.name || 'video';
+    const isVideo =
+      (file.type && file.type.startsWith('video/')) ||
+      /\.(mp4|m4v|mov|webm|mkv|ogv|avi)$/i.test(name);
+    if (!isVideo) {
+      toast('Escolha um arquivo de vídeo (MP4, MOV, WebM…).', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    if (state.draft && draftHasContent()) {
+      const ok = await confirmDialog({
+        title: 'Abrir outro vídeo',
+        message: 'O feedback que você está escrevendo será descartado.',
+        confirm: 'Descartar e abrir',
+      });
+      if (!ok) return;
+    }
+
+    stopMic();
+    resetDraft();
+
+    if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+    state.objectUrl = URL.createObjectURL(file);
+    state.file = { name, size: file.size, type: file.type || '' };
+    state.feedbacks = [];
+    state.projectKey = `${name}::${file.size}`;
+    state.duration = 0;
+    state.width = 0;
+    state.height = 0;
+
+    els.player.classList.add('has-video');
+    els.player.classList.remove('is-portrait');
+    els.playerWrap.classList.remove('is-portrait');
+    els.player.style.removeProperty('--par');
+    els.player.style.removeProperty('width');
+    els.player.style.removeProperty('height');
+    els.playerFileName.textContent = name;
+    els.playerFile.hidden = false;
+    els.captureBtn.disabled = true;
+
+    els.video.src = state.objectUrl;
+    els.video.load();
+    els.video.muted = false;
+    updateMuteIcon();
+    document.title = `${name} — Nex-Frame`;
+
+    renderList();
+    els.saveStatus.hidden = true;
+
+    await restoreProject();
+  }
+
+  function layoutPlayer() {
+    const portrait = Boolean(state.width && state.height && state.height > state.width);
+    els.player.classList.toggle('is-portrait', portrait);
+    els.playerWrap.classList.toggle('is-portrait', portrait);
+    if (portrait) {
+      const height = clamp(Math.round(window.innerHeight * 0.66), 360, 640);
+      const width = Math.max(220, Math.round(height * (state.width / state.height)));
+      els.player.style.height = `${height}px`;
+      els.player.style.width = `${width}px`;
+    } else {
+      els.player.style.width = '';
+      els.player.style.height = '';
+    }
+  }
+
+  function onMetadata() {
+    const width = els.video.videoWidth || 0;
+    const height = els.video.videoHeight || 0;
+    state.duration = Number.isFinite(els.video.duration) ? els.video.duration : 0;
+    state.width = width;
+    state.height = height;
+    els.seek.max = String(state.duration);
+    els.captureBtn.disabled = false;
+    layoutPlayer();
+    syncSeek();
+    renderMarkers();
+  }
+
+  /* ---------------------------------------------------------
+     Marcadores na timeline
+     --------------------------------------------------------- */
+
+  function renderMarkers() {
+    els.markers.innerHTML = '';
+    const duration = state.duration || 0;
+    if (!duration) return;
+    const sorted = state.feedbacks.slice().sort((a, b) => a.time - b.time);
+    sorted.forEach((feedback) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'marker';
+      button.style.left = `${clamp((feedback.time / duration) * 100, 0, 100)}%`;
+      button.title = `${fmt(feedback.time)}${feedback.text ? ' · ' + feedback.text.slice(0, 70) : ''}`;
+      button.setAttribute('aria-label', `Ir para ${fmt(feedback.time)}`);
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        els.video.currentTime = clamp(feedback.time, 0, duration);
+        syncSeek();
+        els.video.play().catch(() => {});
+      });
+      els.markers.append(button);
+    });
+  }
+
+  /* ---------------------------------------------------------
+     Captura e rascunho
+     --------------------------------------------------------- */
+
+  function draftHasContent() {
+    return Boolean(state.draft) && (els.noteText.value.trim().length > 0 || state.draft.strokes.length > 0 || state.draft.refs.length > 0);
+  }
+
+  function strokeWidth() {
+    return Math.max(4, Math.round(els.frameCanvas.width * 0.007));
+  }
+
+  function drawStroke(ctx, stroke) {
+    const points = stroke.points || [];
+    if (!points.length) return;
+    ctx.save();
+    ctx.strokeStyle = stroke.color;
+    ctx.fillStyle = stroke.color;
+    ctx.lineWidth = stroke.width || strokeWidth();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (stroke.tool === 'pen') {
+      if (points.length === 1) {
+        ctx.beginPath();
+        ctx.arc(points[0].x, points[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length - 1; i += 1) {
+          const midX = (points[i].x + points[i + 1].x) / 2;
+          const midY = (points[i].y + points[i + 1].y) / 2;
+          ctx.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+        }
+        const last = points[points.length - 1];
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+      }
+    } else if (stroke.tool === 'arrow' && points[1]) {
+      const a = points[0];
+      const b = points[1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const length = Math.hypot(dx, dy);
+      if (length > 3) {
+        const angle = Math.atan2(dy, dx);
+        const head = Math.max(16, ctx.lineWidth * 4.4);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x - Math.cos(angle) * head * 0.72, b.y - Math.sin(angle) * head * 0.72);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - Math.cos(angle - 0.42) * head, b.y - Math.sin(angle - 0.42) * head);
+        ctx.lineTo(b.x - Math.cos(angle + 0.42) * head, b.y - Math.sin(angle + 0.42) * head);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (stroke.tool === 'rect' && points[1]) {
+      const a = points[0];
+      const b = points[1];
+      ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    } else if (stroke.tool === 'ellipse' && points[1]) {
+      const a = points[0];
+      const b = points[1];
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      const rx = Math.abs(b.x - a.x) / 2;
+      const ry = Math.abs(b.y - a.y) / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(rx, 1), Math.max(ry, 1), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function redraw() {
+    const canvas = els.frameCanvas;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (state.frameImg && state.frameImg.complete && state.frameImg.naturalWidth) {
+      ctx.drawImage(state.frameImg, 0, 0, canvas.width, canvas.height);
+    }
+    if (state.draft) state.draft.strokes.forEach((stroke) => drawStroke(ctx, stroke));
+  }
+
+  function updateToolState() {
+    const count = state.draft ? state.draft.strokes.length : 0;
+    els.undoBtn.disabled = count === 0;
+    els.clearBtn.disabled = count === 0;
+  }
+
+  function loadFrame(src) {
+    const token = (state.frameToken += 1);
+    state.frameImg = null;
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => {
+      if (token !== state.frameToken || !state.draft) return;
+      state.frameImg = image;
+      els.frameCanvas.width = image.naturalWidth;
+      els.frameCanvas.height = image.naturalHeight;
+      redraw();
+      updateToolState();
+    };
+    image.onerror = () => toast('Não consegui carregar o frame capturado.', { kind: 'error' });
+    image.src = src;
+  }
+
+  function startDraft(data) {
+    stopMic();
+    state.draft = {
+      ...data,
+      strokes: (data.strokes || []).map((stroke) => ({
+        tool: stroke.tool,
+        color: stroke.color,
+        width: stroke.width,
+        points: (stroke.points || []).map((point) => ({ x: point.x, y: point.y })),
+      })),
+      refs: (data.refs || []).slice(),
+      sentiment: data.sentiment === 'keep' ? 'keep' : 'fix',
+    };
+    els.panelEmpty.hidden = true;
+    els.panelBody.hidden = false;
+    els.discardDraftBtn.hidden = false;
+    els.frameTimeBadge.classList.add('is-active');
+    els.timeBadgeText.textContent = fmt(data.time);
+    els.noteText.value = data.text || '';
+    els.saveFeedbackLabel.textContent = data.editingId ? 'Salvar alterações' : 'Salvar feedback';
+    els.saveHint.textContent = data.editingId
+      ? `Editando o feedback de ${fmt(data.time)}.`
+      : `O ponto será salvo com o timecode ${fmt(data.time)}.`;
+    setSentiment(state.draft.sentiment);
+    renderRefs();
+    loadFrame(data.frame);
+    updateToolState();
+    autoGrowNote();
+    els.dictationHint.hidden = window.isSecureContext;
+  }
+
+  function resetDraft() {
+    stopMic();
+    state.draft = null;
+    state.drawing = null;
+    state.frameImg = null;
+    state.frameToken += 1;
+    els.panelBody.hidden = true;
+    els.panelEmpty.hidden = false;
+    els.discardDraftBtn.hidden = true;
+    els.frameTimeBadge.classList.remove('is-active');
+    els.timeBadgeText.textContent = 'sem frame';
+    els.noteText.value = '';
+    els.noteText.style.height = '';
+    els.saveFeedbackLabel.textContent = 'Salvar feedback';
+    els.micStatus.hidden = true;
+    els.dictationHint.hidden = true;
+    els.refList.innerHTML = '';
+    els.refList.hidden = true;
+    const canvas = els.frameCanvas;
+    canvas.width = 0;
+    canvas.height = 0;
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, 1, 1);
+  }
+
+  async function captureFrame() {
+    if (!state.file) {
+      toast('Abra um vídeo primeiro.', { kind: 'warn', icon: 'i-folder' });
+      return;
+    }
+    if (state.draft && draftHasContent()) {
+      const ok = await confirmDialog({
+        title: 'Capturar novo frame',
+        message: 'O feedback que você está escrevendo será descartado.',
+        confirm: 'Descartar',
+      });
+      if (!ok) return;
+    }
+
+    els.video.pause();
+    if (els.video.seeking) await waitEvent(els.video, 'seeked', 2200);
+    if (els.video.readyState < 2) await waitEvent(els.video, 'loadeddata', 2500);
+    if (els.video.readyState < 2) {
+      toast('O vídeo ainda está carregando este ponto. Tente de novo em um instante.', { kind: 'warn' });
+      return;
+    }
+
+    const time = els.video.currentTime || 0;
+    const width = els.video.videoWidth || 0;
+    const height = els.video.videoHeight || 0;
+    if (!width || !height) {
+      toast('Ainda não há frame disponível neste ponto.', { kind: 'warn' });
+      return;
+    }
+
+    const scale = Math.min(1, 1600 / width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext('2d');
+    try {
+      ctx.drawImage(els.video, 0, 0, canvas.width, canvas.height);
+    } catch (error) {
+      console.warn(error);
+      toast('Não consegui capturar o frame.', { kind: 'error' });
+      return;
+    }
+
+    startDraft({
+      time,
+      frame: canvas.toDataURL('image/png'),
+      strokes: [],
+      refs: [],
+      text: '',
+      sentiment: 'fix',
+      editingId: null,
+      createdAt: null,
+    });
+    setTool('pen');
+    toast(`Frame capturado em ${fmt(time)}.`, { icon: 'i-camera', duration: 2600 });
+    if (window.innerWidth < 1180) els.feedbackPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ---------------------------------------------------------
+     Desenho no frame
+     --------------------------------------------------------- */
+
+  function canvasPoint(event) {
+    const rect = els.frameCanvas.getBoundingClientRect();
+    const scaleX = els.frameCanvas.width / (rect.width || 1);
+    const scaleY = els.frameCanvas.height / (rect.height || 1);
+    return {
+      x: clamp((event.clientX - rect.left) * scaleX, 0, els.frameCanvas.width),
+      y: clamp((event.clientY - rect.top) * scaleY, 0, els.frameCanvas.height),
+    };
+  }
+
+  function setTool(tool) {
+    state.tool = tool;
+    $$('.tool[data-tool]').forEach((button) => button.classList.toggle('is-active', button.dataset.tool === tool));
+  }
+
+  function setColor(color) {
+    state.color = color;
+    $$('.swatch').forEach((button) => button.classList.toggle('is-active', button.dataset.color.toUpperCase() === color.toUpperCase()));
+  }
+
+  function setSentiment(value) {
+    if (!state.draft) return;
+    state.draft.sentiment = value === 'keep' ? 'keep' : 'fix';
+    $$('.seg-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.sent === state.draft.sentiment));
+  }
+
+  function autoGrowNote() {
+    const textarea = els.noteText;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(240, Math.max(96, textarea.scrollHeight))}px`;
+  }
+
+  function appendNote(text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const current = els.noteText.value;
+    const separator = current && !/[\s\n]$/.test(current) ? ' ' : '';
+    els.noteText.value = current + separator + clean;
+    autoGrowNote();
+    els.noteText.scrollTop = els.noteText.scrollHeight;
+  }
+
+  /* ---------------------------------------------------------
+     Referências
+     --------------------------------------------------------- */
+
+  function imageFileToDataURL(file, maxSize = 1200) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const image = new Image();
+        image.onload = () => {
+          const scale = Math.min(1, maxSize / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+          canvas.height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        image.onerror = () => reject(new Error('Imagem ilegível'));
+        image.src = String(reader.result);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addRefFiles(files) {
+    if (!state.draft) {
+      toast('Capture um frame antes de adicionar uma referência.', { kind: 'warn' });
+      return;
+    }
+    const images = Array.from(files || []).filter((file) => file && (file.type || '').startsWith('image/'));
+    if (!images.length) return;
+    const slots = Math.max(0, 6 - state.draft.refs.length);
+    if (!slots) {
+      toast('Máximo de 6 imagens de referência por ponto.', { kind: 'warn' });
+      return;
+    }
+    for (const file of images.slice(0, slots)) {
+      try {
+        const source = await imageFileToDataURL(file);
+        if (!state.draft) return;
+        state.draft.refs.push(source);
+        renderRefs();
+      } catch (error) {
+        console.warn(error);
+        toast(`Não consegui ler ${file.name || 'a imagem'}.`, { kind: 'warn' });
+      }
+    }
+  }
+
+  function renderRefs() {
+    if (!state.draft) return;
+    const list = els.refList;
+    list.innerHTML = '';
+    state.draft.refs.forEach((source, index) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'ref-thumb';
+
+      const image = document.createElement('img');
+      image.src = source;
+      image.alt = `Referência ${index + 1}`;
+      image.addEventListener('click', () => openLightbox(source, `Referência ${index + 1} · ${fmt(state.draft.time)}`));
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ref-del';
+      remove.title = 'Remover referência';
+      remove.setAttribute('aria-label', 'Remover referência');
+      remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        state.draft.refs.splice(index, 1);
+        renderRefs();
+      });
+
+      wrapper.append(image, remove);
+      list.append(wrapper);
+    });
+    list.hidden = state.draft.refs.length === 0;
+  }
+
+  /* ---------------------------------------------------------
+     Salvar / editar / excluir feedbacks
+     --------------------------------------------------------- */
+
+  function saveFeedback() {
+    if (!state.draft) return;
+    const text = els.noteText.value.trim();
+    if (!text && state.draft.strokes.length === 0) {
+      toast('Escreva o que mudar ou desenhe no frame.', { kind: 'warn', icon: 'i-pen' });
+      els.noteText.focus();
+      return;
+    }
+
+    const now = Date.now();
+    const item = {
+      id: state.draft.editingId || uid(),
+      time: Math.round(state.draft.time * 1000) / 1000,
+      text,
+      sentiment: state.draft.sentiment === 'keep' ? 'keep' : 'fix',
+      frame: state.draft.frame,
+      annotated: els.frameCanvas.toDataURL('image/png'),
+      strokes: JSON.parse(JSON.stringify(state.draft.strokes)),
+      refs: state.draft.refs.slice(),
+      createdAt: state.draft.createdAt || now,
+      updatedAt: now,
+    };
+
+    const index = state.draft.editingId ? state.feedbacks.findIndex((feedback) => feedback.id === state.draft.editingId) : -1;
+    if (index >= 0) state.feedbacks[index] = item;
+    else state.feedbacks.push(item);
+    state.feedbacks.sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0));
+
+    const wasEditing = Boolean(state.draft.editingId);
+    resetDraft();
+    renderList();
+    persist();
+    toast(wasEditing ? `Feedback de ${fmt(item.time)} atualizado.` : `Feedback de ${fmt(item.time)} salvo.`, { icon: 'i-check' });
+    els.video.play().catch(() => {});
+  }
+
+  async function editFeedback(feedback) {
+    if (state.draft && state.draft.editingId !== feedback.id && draftHasContent()) {
+      const ok = await confirmDialog({
+        title: 'Editar este feedback',
+        message: 'O feedback aberto será descartado.',
+        confirm: 'Continuar',
+      });
+      if (!ok) return;
+    }
+    els.video.pause();
+    els.video.currentTime = clamp(feedback.time, 0, state.duration || feedback.time);
+    syncSeek();
+    startDraft({
+      time: feedback.time,
+      frame: feedback.frame,
+      strokes: feedback.strokes || [],
+      refs: feedback.refs || [],
+      text: feedback.text || '',
+      sentiment: feedback.sentiment || 'fix',
+      editingId: feedback.id,
+      createdAt: feedback.createdAt,
+    });
+    if (window.innerWidth < 1180) els.feedbackPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else els.noteText.focus();
+  }
+
+  async function deleteFeedback(feedback) {
+    const ok = await confirmDialog({
+      title: 'Excluir feedback',
+      message: `Excluir o feedback de ${fmt(feedback.time)}?`,
+      confirm: 'Excluir',
+      danger: true,
+    });
+    if (!ok) return;
+    state.feedbacks = state.feedbacks.filter((item) => item.id !== feedback.id);
+    if (state.draft && state.draft.editingId === feedback.id) resetDraft();
+    renderList();
+    persist();
+    toast('Feedback excluído.', { icon: 'i-trash' });
+  }
+
+  async function clearAll() {
+    if (!state.feedbacks.length) return;
+    const ok = await confirmDialog({
+      title: 'Limpar todos os feedbacks',
+      message: `Isso apaga ${state.feedbacks.length} ponto(s) deste vídeo. Não dá para desfazer.`,
+      confirm: 'Apagar tudo',
+      danger: true,
+    });
+    if (!ok) return;
+    state.feedbacks = [];
+    resetDraft();
+    renderList();
+    persist();
+    toast('Feedbacks apagados.');
+  }
+
+  function jumpTo(feedback) {
+    els.video.pause();
+    els.video.currentTime = clamp(feedback.time, 0, state.duration || feedback.time);
+    syncSeek();
+    els.player.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    els.video.play().catch(() => {});
+  }
+
+  function actionButton(action, icon, label, danger = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'icon-act' + (danger ? ' danger' : '');
+    button.dataset.act = action;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = `<svg class="icon"><use href="#${icon}"/></svg>`;
+    return button;
+  }
+
+  function renderList() {
+    const items = state.feedbacks.slice().sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0));
+    els.feedbackList.innerHTML = '';
+    els.countPill.textContent = String(items.length);
+    els.listEmpty.hidden = items.length > 0;
+    els.exportBtn.disabled = items.length === 0;
+    els.clearAllBtn.hidden = items.length === 0;
+
+    items.forEach((feedback, index) => {
+      const card = document.createElement('article');
+      card.className = 'fb-card';
+      card.dataset.id = feedback.id;
+
+      const thumb = document.createElement('div');
+      thumb.className = 'fb-thumb';
+      thumb.dataset.act = 'view';
+      thumb.title = 'Ampliar frame';
+      const image = document.createElement('img');
+      image.src = feedback.annotated || feedback.frame;
+      image.alt = `Frame de ${fmt(feedback.time)}`;
+      image.loading = 'lazy';
+      const indexBadge = document.createElement('span');
+      indexBadge.className = 'fb-index';
+      indexBadge.textContent = `#${pad(index + 1)}`;
+      const timeBadge = document.createElement('span');
+      timeBadge.className = 'fb-time';
+      timeBadge.textContent = fmt(feedback.time);
+      thumb.append(image, indexBadge, timeBadge);
+
+      const main = document.createElement('div');
+      main.className = 'fb-main';
+
+      const tags = document.createElement('div');
+      tags.className = 'fb-tags';
+      const tag = document.createElement('span');
+      tag.className = 'tag ' + (feedback.sentiment === 'keep' ? 'keep' : 'adjust');
+      tag.textContent = feedback.sentiment === 'keep' ? 'Manter' : 'Ajustar';
+      const sub = document.createElement('span');
+      sub.className = 'fb-sub';
+      const marks = (feedback.strokes || []).length;
+      const refs = (feedback.refs || []).length;
+      sub.textContent = [
+        marks ? `${marks} marcação${marks > 1 ? 'ões' : ''}` : 'sem marcações',
+        refs ? `${refs} referência${refs > 1 ? 's' : ''}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      tags.append(tag, sub);
+
+      const text = document.createElement('p');
+      text.className = 'fb-text' + (feedback.text ? '' : ' is-empty');
+      text.textContent = feedback.text || 'Sem descrição — veja as marcações no frame.';
+
+      main.append(tags, text);
+
+      if (refs) {
+        const row = document.createElement('div');
+        row.className = 'fb-refs';
+        feedback.refs.forEach((source, refIndex) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'fb-ref';
+          button.title = 'Ampliar referência';
+          button.setAttribute('aria-label', `Ampliar referência ${refIndex + 1}`);
+          const refImage = document.createElement('img');
+          refImage.src = source;
+          refImage.alt = `Referência ${refIndex + 1}`;
+          refImage.loading = 'lazy';
+          button.append(refImage);
+          button.addEventListener('click', () => openLightbox(source, `Referência · ${fmt(feedback.time)}`));
+          row.append(button);
+        });
+        main.append(row);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'fb-actions';
+      actions.append(
+        actionButton('jump', 'i-play', `Ir para ${fmt(feedback.time)}`),
+        actionButton('edit', 'i-pen', 'Editar feedback'),
+        actionButton('del', 'i-trash', 'Excluir feedback', true),
+      );
+
+      card.append(thumb, main, actions);
+      els.feedbackList.append(card);
+    });
+
+    renderMarkers();
+  }
+
+  /* ---------------------------------------------------------
+     Microfone (ditado)
+     --------------------------------------------------------- */
+
+  const SpeechRecognitionClass = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  function setMicUI(live) {
+    els.micBtn.classList.toggle('is-live', live);
+    els.micBtn.setAttribute('aria-pressed', String(live));
+    els.micStatus.hidden = !live;
+    if (live) els.micStatusText.textContent = 'Ouvindo… fale à vontade';
+  }
+
+  function stopMic() {
+    state.mic.listening = false;
+    const recognition = state.mic.recognition;
+    state.mic.recognition = null;
+    if (recognition) {
+      try {
+        recognition.stop();
+      } catch {
+        /* ignora */
+      }
+    }
+    setMicUI(false);
+  }
+
+  function toggleMic() {
+    if (!state.draft) {
+      toast('Capture um frame antes de ditar.', { kind: 'warn' });
+      return;
+    }
+    if (state.mic.listening) {
+      stopMic();
+      return;
+    }
+    if (!window.isSecureContext) {
+      els.noteText.focus();
+      toast('Neste aparelho o microfone do app precisa de HTTPS. Use o microfone do teclado (Gboard/Siri) no campo de texto.', {
+        kind: 'warn',
+        icon: 'i-mic',
+        duration: 8500,
+      });
+      return;
+    }
+    if (!SpeechRecognitionClass) {
+      toast('Ditado não é suportado neste navegador. Use o Chrome ou o ditado do Windows (Win+H).', {
+        kind: 'warn',
+        icon: 'i-mic',
+        duration: 6500,
+      });
+      return;
+    }
+
+    const recognition = new SpeechRecognitionClass();
+    recognition.lang = 'pt-BR';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    state.mic.recognition = recognition;
+    state.mic.listening = true;
+
+    els.noteText.focus();
+    recognition.onstart = () => setMicUI(true);
+
+    recognition.onresult = (event) => {
+      let finalText = '';
+      let interimText = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interimText += result[0].transcript;
+      }
+      if (finalText) appendNote(finalText);
+      if (state.mic.listening) {
+        els.micStatusText.textContent = interimText ? `Ouvindo: ${interimText}` : 'Ouvindo… fale à vontade';
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'no-speech') {
+        if (state.mic.listening) els.micStatusText.textContent = 'Ainda ouvindo…';
+        return;
+      }
+      if (event.error === 'aborted') return;
+      const messages = {
+        'not-allowed': 'Permita o microfone no navegador para ditar.',
+        'service-not-allowed': 'Permita o microfone no navegador para ditar.',
+        network: 'O ditado precisa de internet. Como alternativa, use o ditado do Windows (Win+H).',
+        'audio-capture': 'Nenhum microfone encontrado.',
+        'language-not-supported': 'O ditado em português não está disponível neste navegador.',
+      };
+      toast(messages[event.error] || `Erro no ditado: ${event.error}`, { kind: 'warn', icon: 'i-mic', duration: 6500 });
+      stopMic();
+    };
+
+    recognition.onend = () => {
+      if (!state.mic.listening) {
+        setMicUI(false);
+        return;
+      }
+      try {
+        recognition.start();
+      } catch {
+        setTimeout(() => {
+          if (!state.mic.listening) return;
+          try {
+            recognition.start();
+          } catch {
+            stopMic();
+          }
+        }, 280);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch (error) {
+      console.warn(error);
+      state.mic.listening = false;
+      setMicUI(false);
+      toast('Não consegui iniciar o microfone.', { kind: 'error' });
+    }
+  }
+
+  /* ---------------------------------------------------------
+     Lightbox
+     --------------------------------------------------------- */
+
+  function openLightbox(source, caption) {
+    if (!source) return;
+    els.lightboxImg.src = source;
+    els.lightboxImg.alt = caption || 'Imagem ampliada';
+    els.lightboxCaption.textContent = caption || '';
+    els.lightbox.hidden = false;
+    els.lightboxClose.focus();
+  }
+
+  function closeLightbox() {
+    els.lightbox.hidden = true;
+    els.lightboxImg.removeAttribute('src');
+  }
+
+  /* ---------------------------------------------------------
+     Exportação
+     --------------------------------------------------------- */
+
+  function summarizeDrawings(strokes) {
+    const counts = {};
+    (strokes || []).forEach((stroke) => {
+      counts[stroke.tool] = (counts[stroke.tool] || 0) + 1;
+    });
+    return counts;
+  }
+
+  function describeDrawings(drawings) {
+    const labels = { pen: 'caneta', arrow: 'seta', rect: 'retângulo', ellipse: 'elipse' };
+    return Object.entries(drawings || {})
+      .map(([tool, count]) => `${count} ${labels[tool] || tool}`)
+      .join(' + ');
+  }
+
+  function buildMarkdown(payload) {
+    const lines = [];
+    lines.push(`# Feedback de vídeo — ${payload.video.file}`, '');
+    lines.push(`- **Vídeo:** ${payload.video.file}`);
+    lines.push(`- **Duração:** ${payload.video.duration}`);
+    lines.push(`- **Exportado em:** ${fmtDate(payload.exportedAt)}`);
+    lines.push(`- **Pontos:** ${payload.summary.total} (${payload.summary.adjust} para ajustar · ${payload.summary.keep} para manter)`);
+    lines.push('');
+    lines.push('> Cada ponto indica o instante exato do vídeo. O frame anotado mostra, desenhado à mão, o que está errado; a imagem de referência mostra o resultado desejado.');
+    lines.push('');
+    lines.push('---');
+
+    payload.issues.forEach((issue) => {
+      lines.push('');
+      lines.push(`## ${issue.number}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
+      lines.push('');
+      if (issue.description) {
+        lines.push(issue.intent === 'keep' ? '**O que manter:**' : '**O que mudar:**');
+        lines.push('');
+        issue.description.split(/\n+/).forEach((paragraph) => lines.push(`> ${paragraph.trim()}`));
+        lines.push('');
+      }
+      lines.push(`**Frame anotado:** \`${issue.annotatedFrame}\``);
+      lines.push('');
+      lines.push(`![Frame anotado em ${issue.timecode}](${issue.annotatedFrame})`);
+      lines.push('');
+      issue.referenceImages.forEach((reference, index) => {
+        lines.push(`**Referência ${index + 1}:** \`${reference}\``);
+        lines.push('');
+        lines.push(`![Referência ${index + 1}](${reference})`);
+        lines.push('');
+      });
+      const drawings = describeDrawings(issue.drawings);
+      if (drawings) {
+        lines.push(`**Marcações:** ${drawings}`);
+        lines.push('');
+      }
+      lines.push('---');
+    });
+
+    lines.push('');
+    lines.push('_Gerado pelo Nex-Frame._');
+    return lines.join('\n');
+  }
+
+  function buildPrompt(payload) {
+    const lines = [];
+    lines.push('# Prompt para IA de vídeo', '');
+    lines.push(`Corrija o vídeo **${payload.video.file}** (duração ${payload.video.duration}) seguindo o feedback abaixo.`);
+    lines.push('');
+    lines.push('## Arquivos deste pacote', '');
+    lines.push('- `feedback.json` — pontos estruturados: timecode, descrição, caminho das imagens.');
+    lines.push('- `feedback.md` — os mesmos pontos em texto.');
+    lines.push(`- \`frames/\` — ${payload.issues.length} frame(s) do vídeo com as marcações feitas à mão.`);
+    lines.push('- `refs/` — imagens de referência do resultado desejado.');
+    lines.push('');
+    lines.push('## Regras', '');
+    lines.push('1. Altere **somente** os trechos indicados. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o restante — inclusive os pontos marcados como “Manter”.');
+    lines.push('2. Use o timecode de cada ponto e o frame anotado (`frames/...`) para entender exatamente o que está marcado.');
+    lines.push('3. Quando houver imagem de referência (`refs/...`), trate-a como alvo visual do resultado.');
+    lines.push('4. Mantenha a continuidade entre os planos: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
+    lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
+    lines.push('');
+    lines.push('## Pontos de feedback', '');
+
+    payload.issues.forEach((issue) => {
+      lines.push(`### ${issue.number}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter como está' : 'Ajustar'}`);
+      lines.push('');
+      if (issue.description) {
+        lines.push(issue.description);
+        lines.push('');
+      }
+      lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      issue.referenceImages.forEach((reference, index) => {
+        lines.push(`- Referência ${index + 1}: \`${reference}\``);
+      });
+      const drawings = describeDrawings(issue.drawings);
+      if (drawings) lines.push(`- Marcações no frame: ${drawings}`);
+      lines.push('');
+    });
+
+    lines.push('---', '');
+    lines.push('_Gerado pelo Nex-Frame._');
+    return lines.join('\n');
+  }
+
+  function buildExportPayload() {
+    const items = state.feedbacks.slice().sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0));
+    const videoName = (state.file && state.file.name) || 'video.mp4';
+    const folderName = `${slug(videoName.replace(/\.[^.]+$/, ''))}-feedback-${stampNow()}`;
+    const entries = [];
+    const issues = [];
+
+    items.forEach((feedback, index) => {
+      const number = String(index + 1).padStart(3, '0');
+      const fileTimecode = fmt(feedback.time).replace(/:/g, '-');
+      const framePath = `frames/${number}_${fileTimecode}.png`;
+      entries.push({ name: framePath, bytes: dataUrlToBytes(feedback.annotated || feedback.frame) });
+
+      const referenceImages = [];
+      (feedback.refs || []).forEach((source, refIndex) => {
+        const referencePath = `refs/${number}_${String.fromCharCode(97 + refIndex)}.png`;
+        entries.push({ name: referencePath, bytes: dataUrlToBytes(source) });
+        referenceImages.push(referencePath);
+      });
+
+      issues.push({
+        number: index + 1,
+        timestampSeconds: Math.round(feedback.time * 100) / 100,
+        timecode: fmt(feedback.time),
+        intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
+        description: feedback.text || '',
+        annotatedFrame: framePath,
+        referenceImages,
+        drawings: summarizeDrawings(feedback.strokes),
+      });
+    });
+
+    const payload = {
+      source: 'Nex-Frame',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      video: {
+        file: videoName,
+        durationSeconds: Math.round((state.duration || 0) * 100) / 100,
+        duration: fmt(state.duration),
+        width: state.width || null,
+        height: state.height || null,
+      },
+      instructions:
+        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode exato, o frame anotado e, quando houver, a imagem de referência. Preserve todo o restante do vídeo.',
+      summary: {
+        total: issues.length,
+        adjust: issues.filter((issue) => issue.intent === 'adjust').length,
+        keep: issues.filter((issue) => issue.intent === 'keep').length,
+      },
+      issues,
+    };
+
+    entries.push({ name: 'feedback.json', bytes: encoder.encode(JSON.stringify(payload, null, 2)) });
+    entries.push({ name: 'feedback.md', bytes: encoder.encode(buildMarkdown(payload)) });
+    entries.push({ name: 'PROMPT-PARA-IA.md', bytes: encoder.encode(buildPrompt(payload)) });
+
+    return { folderName, entries, payload };
+  }
+
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function makeZip(entries) {
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() / 2) & 0x1f);
+    const dosDate = (((now.getFullYear() - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+
+    entries.forEach((entry) => {
+      const name = encoder.encode(entry.name);
+      const data = entry.bytes;
+      const crc = crc32(data);
+
+      const local = new Uint8Array(30 + name.length);
+      const localView = new DataView(local.buffer);
+      localView.setUint32(0, 0x04034b50, true);
+      localView.setUint16(4, 20, true);
+      localView.setUint16(6, 0x0800, true);
+      localView.setUint16(8, 0, true);
+      localView.setUint16(10, dosTime, true);
+      localView.setUint16(12, dosDate, true);
+      localView.setUint32(14, crc, true);
+      localView.setUint32(18, data.length, true);
+      localView.setUint32(22, data.length, true);
+      localView.setUint16(26, name.length, true);
+      localView.setUint16(28, 0, true);
+      local.set(name, 30);
+      locals.push(local, data);
+
+      const central = new Uint8Array(46 + name.length);
+      const centralView = new DataView(central.buffer);
+      centralView.setUint32(0, 0x02014b50, true);
+      centralView.setUint16(4, 20, true);
+      centralView.setUint16(6, 20, true);
+      centralView.setUint16(8, 0x0800, true);
+      centralView.setUint16(10, 0, true);
+      centralView.setUint16(12, dosTime, true);
+      centralView.setUint16(14, dosDate, true);
+      centralView.setUint32(16, crc, true);
+      centralView.setUint32(20, data.length, true);
+      centralView.setUint32(24, data.length, true);
+      centralView.setUint16(28, name.length, true);
+      centralView.setUint16(30, 0, true);
+      centralView.setUint16(32, 0, true);
+      centralView.setUint16(34, 0, true);
+      centralView.setUint16(36, 0, true);
+      centralView.setUint32(38, 0, true);
+      centralView.setUint32(42, offset, true);
+      central.set(name, 46);
+      centrals.push(central);
+
+      offset += local.length + data.length;
+    });
+
+    const centralSize = centrals.reduce((sum, central) => sum + central.length, 0);
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(8, entries.length, true);
+    endView.setUint16(10, entries.length, true);
+    endView.setUint32(12, centralSize, true);
+    endView.setUint32(16, offset, true);
+
+    return new Blob([...locals, ...centrals, end], { type: 'application/zip' });
+  }
+
+  /* ---------------------------------------------------------
+     Folha única para a IA (PNG)
+     --------------------------------------------------------- */
+
+  const SHEET = {
+    width: 2000,
+    margin: 90,
+    cardPad: 40,
+    gap: 46,
+    frameMaxW: 1120,
+    frameMaxH: 720,
+    font: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    bg: '#F7F3EC',
+    ink: '#191510',
+    muted: '#7D7264',
+    line: '#E7DED1',
+    accent: '#FF4D0D',
+    accentInk: '#C13E05',
+    accentSoft: '#FFF0E7',
+    green: '#0F7A46',
+    greenSoft: '#E7F6EE',
+  };
+
+  function loadImage(source) {
+    return new Promise((resolve) => {
+      if (!source) {
+        resolve(null);
+        return;
+      }
+      const image = new Image();
+      image.decoding = 'async';
+      image.onload = () => resolve(image);
+      image.onerror = () => resolve(null);
+      image.src = source;
+    });
+  }
+
+  function wrapLines(ctx, text, maxWidth) {
+    const lines = [];
+    String(text || '')
+      .split(/\n/)
+      .forEach((paragraph) => {
+        const words = paragraph.split(/\s+/).filter(Boolean);
+        if (!words.length) {
+          lines.push('');
+          return;
+        }
+        let line = '';
+        words.forEach((word) => {
+          const candidate = line ? `${line} ${word}` : word;
+          if (line && ctx.measureText(candidate).width > maxWidth) {
+            lines.push(line);
+            line = word;
+          } else {
+            line = candidate;
+          }
+        });
+        if (line) lines.push(line);
+      });
+    return lines;
+  }
+
+  function roundedRectPath(ctx, x, y, width, height, radius) {
+    const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + width - r, y);
+    ctx.arcTo(x + width, y, x + width, y + r, r);
+    ctx.lineTo(x + width, y + height - r);
+    ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+    ctx.lineTo(x + r, y + height);
+    ctx.arcTo(x, y + height, x, y + height - r, r);
+    ctx.lineTo(x, y + r);
+    ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
+
+  function drawSheetFrame(ctx, image, x, y, width, height) {
+    ctx.save();
+    roundedRectPath(ctx, x, y, width, height, 18);
+    ctx.clip();
+    ctx.fillStyle = '#0B0908';
+    ctx.fillRect(x, y, width, height);
+    if (image) {
+      const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+      const drawW = image.naturalWidth * scale;
+      const drawH = image.naturalHeight * scale;
+      ctx.drawImage(image, x + (width - drawW) / 2, y + (height - drawH) / 2, drawW, drawH);
+    }
+    ctx.restore();
+    ctx.strokeStyle = '#DFD5C7';
+    ctx.lineWidth = 2;
+    roundedRectPath(ctx, x, y, width, height, 18);
+    ctx.stroke();
+  }
+
+  function drawReferenceBox(ctx, image, x, y, width, height, label) {
+    ctx.save();
+    roundedRectPath(ctx, x, y, width, height, 12);
+    ctx.clip();
+    ctx.fillStyle = '#F1ECE3';
+    ctx.fillRect(x, y, width, height);
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+    const drawW = image.naturalWidth * scale;
+    const drawH = image.naturalHeight * scale;
+    ctx.drawImage(image, x + (width - drawW) / 2, y + (height - drawH) / 2, drawW, drawH);
+    ctx.restore();
+    ctx.strokeStyle = SHEET.line;
+    ctx.lineWidth = 2;
+    roundedRectPath(ctx, x, y, width, height, 12);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(14,11,9,.66)';
+    roundedRectPath(ctx, x + 8, y + 8, 30, 30, 8);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `700 16px ${SHEET.font}`;
+    const text = String(label);
+    const textWidth = ctx.measureText(text).width;
+    ctx.fillText(text, x + 8 + (30 - textWidth) / 2, y + 14);
+  }
+
+  async function renderFeedbackSheet(points, meta) {
+    const prepared = [];
+    for (const point of points) {
+      const frame = await loadImage(point.annotated || point.frame);
+      const refs = [];
+      for (const source of point.refs || []) {
+        const image = await loadImage(source);
+        if (image) refs.push(image);
+      }
+      prepared.push({ ...point, frame, refs });
+    }
+
+    const measure = document.createElement('canvas').getContext('2d');
+    const cards = [];
+
+    const logo = await loadImage('logo.png');
+
+    for (const point of prepared) {
+      const sourceW = point.frame ? point.frame.naturalWidth : 16;
+      const sourceH = point.frame ? point.frame.naturalHeight : 9;
+      const scale = Math.min(SHEET.frameMaxW / sourceW, SHEET.frameMaxH / sourceH);
+      const frameW = Math.max(1, Math.round(sourceW * scale));
+      const frameH = Math.max(1, Math.round(sourceH * scale));
+      const availableTextW = SHEET.width - SHEET.margin * 2 - SHEET.cardPad * 2 - frameW - SHEET.gap;
+      const textW = Math.min(availableTextW, 760);
+      const contentW = frameW + SHEET.gap + textW;
+      const contentX = SHEET.margin + Math.max(SHEET.cardPad, Math.round((SHEET.width - SHEET.margin * 2 - contentW) / 2));
+      const note = String(point.text || '').trim();
+
+      measure.font = `400 32px ${SHEET.font}`;
+      const lines = wrapLines(measure, note || 'Sem descrição — siga as marcações no frame.', textW);
+      const bodyH = lines.length * 46;
+
+      const refGap = 14;
+      const refBoxW = Math.min(300, Math.max(220, Math.floor((textW - refGap) / 2)));
+      const refBoxH = Math.round(refBoxW * 0.72);
+      const perRow = Math.max(1, Math.min(3, Math.floor((textW + refGap) / (refBoxW + refGap))));
+      const refRows = point.refs.length ? Math.ceil(point.refs.length / perRow) : 0;
+      const refsH = refRows ? 52 + refRows * (refBoxH + refGap) : 0;
+      const textH = 92 + bodyH + refsH;
+      const cardH = Math.max(frameH, textH) + SHEET.cardPad * 2;
+
+      cards.push({
+        ...point,
+        frameW,
+        frameH,
+        textW,
+        contentX,
+        note,
+        lines,
+        bodyH,
+        refBoxW,
+        refBoxH,
+        refGap,
+        perRow,
+        refRows,
+        refsH,
+        textH,
+        cardH,
+      });
+    }
+
+    const footerText = [
+      'Aplique somente as mudanças marcadas em cada ponto. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o resto do vídeo.',
+      'As marcações desenhadas no frame (setas, círculos e rabiscos) mostram o que ajustar. As imagens de referência mostram o resultado desejado.',
+      'O prompt completo está nos metadados (comentário) desta imagem e também pode ser copiado no Nex-Frame.',
+    ];
+    measure.font = `400 26px ${SHEET.font}`;
+    const footerLines = [];
+    footerText.forEach((paragraph, index) => {
+      footerLines.push(...wrapLines(measure, paragraph, SHEET.width - SHEET.margin * 2 - 64));
+      if (index < footerText.length - 1) footerLines.push('');
+    });
+    const footerBoxH = 92 + footerLines.length * 36;
+
+    const headerH = 336;
+    const cardsH = cards.reduce((sum, card) => sum + card.cardH + 26, 0);
+    const footerY = SHEET.margin + headerH + cardsH + 20;
+    const totalH = Math.ceil(footerY + footerBoxH + 16 + 24 + SHEET.margin);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = SHEET.width;
+    canvas.height = Math.max(700, totalH);
+    const ctx = canvas.getContext('2d');
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = SHEET.bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    /* cabeçalho */
+    let y = SHEET.margin;
+    if (logo) {
+      ctx.drawImage(logo, SHEET.margin - 4, y - 6, 68, 68);
+    } else {
+      ctx.fillStyle = SHEET.accent;
+      roundedRectPath(ctx, SHEET.margin, y, 56, 56, 16);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.moveTo(SHEET.margin + 23, y + 17);
+      ctx.lineTo(SHEET.margin + 23, y + 39);
+      ctx.lineTo(SHEET.margin + 41, y + 28);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = SHEET.ink;
+    ctx.font = `750 42px ${SHEET.font}`;
+    ctx.fillText('Nex-Frame', SHEET.margin + 76, y + 3);
+    ctx.fillStyle = SHEET.muted;
+    ctx.font = `400 22px ${SHEET.font}`;
+    ctx.fillText('Feedback visual para vídeos com IA', SHEET.margin + 76, y + 50);
+
+    ctx.textAlign = 'right';
+    ctx.font = `400 22px ${SHEET.font}`;
+    ctx.fillText(fmtDate(meta.exportedAt), SHEET.width - SHEET.margin, y + 10);
+    ctx.textAlign = 'left';
+
+    y += 116;
+    ctx.fillStyle = SHEET.ink;
+    ctx.font = `750 62px ${SHEET.font}`;
+    ctx.fillText('Feedback para IA', SHEET.margin, y);
+    y += 86;
+
+    ctx.font = `600 32px ${SHEET.font}`;
+    let videoName = meta.video.name || 'vídeo';
+    const maxNameWidth = SHEET.width - SHEET.margin * 2;
+    if (ctx.measureText(videoName).width > maxNameWidth) {
+      while (videoName.length > 4 && ctx.measureText(`${videoName}…`).width > maxNameWidth) {
+        videoName = videoName.slice(0, -2);
+      }
+      videoName = `${videoName}…`;
+    }
+    ctx.fillStyle = SHEET.ink;
+    ctx.fillText(videoName, SHEET.margin, y);
+    y += 44;
+
+    ctx.fillStyle = SHEET.muted;
+    ctx.font = `400 24px ${SHEET.font}`;
+    ctx.fillText(
+      `${meta.duration} · ${points.length} ponto(s) · ${meta.width || '?'}×${meta.height || '?'}`,
+      SHEET.margin,
+      y,
+    );
+    y += 44;
+
+    ctx.strokeStyle = SHEET.line;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(SHEET.margin, y);
+    ctx.lineTo(SHEET.width - SHEET.margin, y);
+    ctx.stroke();
+
+    /* cartões */
+    y = SHEET.margin + headerH;
+    cards.forEach((card) => {
+      const cardX = SHEET.margin;
+      const cardY = y;
+      const cardW = SHEET.width - SHEET.margin * 2;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(40,30,20,.07)';
+      ctx.shadowBlur = 26;
+      ctx.shadowOffsetY = 10;
+      ctx.fillStyle = '#fff';
+      roundedRectPath(ctx, cardX, cardY, cardW, card.cardH, 24);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = SHEET.line;
+      ctx.lineWidth = 2;
+      roundedRectPath(ctx, cardX, cardY, cardW, card.cardH, 24);
+      ctx.stroke();
+
+      const contentX = card.contentX;      const contentY = cardY + SHEET.cardPad;
+      const textX = contentX + card.frameW + SHEET.gap;
+
+      drawSheetFrame(ctx, card.frame, contentX, contentY, card.frameW, card.frameH);
+
+      /* cabeçalho do cartão */
+      ctx.font = `700 24px ${SHEET.font}`;
+      const numberText = `PONTO ${card.number}`;
+      const numberW = ctx.measureText(numberText).width + 30;
+      ctx.fillStyle = SHEET.accentSoft;
+      roundedRectPath(ctx, textX, contentY, numberW, 42, 21);
+      ctx.fill();
+      ctx.fillStyle = SHEET.accentInk;
+      ctx.fillText(numberText, textX + 15, contentY + 9);
+
+      ctx.fillStyle = SHEET.ink;
+      ctx.font = `750 40px ${SHEET.font}`;
+      ctx.fillText(card.timecode, textX + numberW + 18, contentY - 3);
+
+      const intent = card.intent === 'keep' ? 'MANTER' : 'AJUSTAR';
+      ctx.font = `700 20px ${SHEET.font}`;
+      const intentW = ctx.measureText(intent).width + 26;
+      const intentX = textX + card.textW - intentW;
+      ctx.fillStyle = card.intent === 'keep' ? SHEET.greenSoft : SHEET.accentSoft;
+      roundedRectPath(ctx, intentX, contentY + 2, intentW, 38, 19);
+      ctx.fill();
+      ctx.fillStyle = card.intent === 'keep' ? SHEET.green : SHEET.accentInk;
+      ctx.fillText(intent, intentX + 13, contentY + 12);
+
+      ctx.strokeStyle = SHEET.line;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(textX, contentY + 62);
+      ctx.lineTo(textX + card.textW, contentY + 62);
+      ctx.stroke();
+
+      /* texto */
+      let by = contentY + 92;
+      if (card.note) {
+        ctx.fillStyle = SHEET.ink;
+        ctx.font = `400 32px ${SHEET.font}`;
+      } else {
+        ctx.fillStyle = SHEET.muted;
+        ctx.font = `italic 400 32px ${SHEET.font}`;
+      }
+      card.lines.forEach((line) => {
+        ctx.fillText(line, textX, by);
+        by += 46;
+      });
+
+      /* referências */
+      if (card.refs.length) {
+        by += 8;
+        ctx.fillStyle = SHEET.muted;
+        ctx.font = `700 20px ${SHEET.font}`;
+        ctx.fillText('REFERÊNCIA', textX, by);
+        by += 30;
+        card.refs.forEach((image, index) => {
+          const column = index % card.perRow;
+          const row = Math.floor(index / card.perRow);
+          drawReferenceBox(
+            ctx,
+            image,
+            textX + column * (card.refBoxW + card.refGap),
+            by + row * (card.refBoxH + card.refGap),
+            card.refBoxW,
+            card.refBoxH,
+            index + 1,
+          );
+        });
+      }
+
+      y += card.cardH + 26;
+    });
+
+    /* rodapé */
+    const footerX = SHEET.margin;
+    const footerW = SHEET.width - SHEET.margin * 2;
+    ctx.fillStyle = '#FFF9F4';
+    roundedRectPath(ctx, footerX, footerY, footerW, footerBoxH, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#FFE2D4';
+    ctx.lineWidth = 2;
+    roundedRectPath(ctx, footerX, footerY, footerW, footerBoxH, 20);
+    ctx.stroke();
+    ctx.fillStyle = SHEET.accent;
+    roundedRectPath(ctx, footerX, footerY + 24, 6, footerBoxH - 48, 3);
+    ctx.fill();
+
+    ctx.fillStyle = SHEET.ink;
+    ctx.font = `700 22px ${SHEET.font}`;
+    ctx.fillText('COMO USAR ESTA IMAGEM', footerX + 32, footerY + 28);
+
+    ctx.fillStyle = '#5D5348';
+    ctx.font = `400 26px ${SHEET.font}`;
+    let footerLineY = footerY + 68;
+    footerLines.forEach((line) => {
+      if (line) ctx.fillText(line, footerX + 32, footerLineY);
+      footerLineY += 36;
+    });
+
+    ctx.fillStyle = SHEET.muted;
+    ctx.font = `400 20px ${SHEET.font}`;
+    ctx.fillText(`Gerado pelo Nex-Frame · ${fmtDate(meta.exportedAt)}`, footerX, footerY + footerBoxH + 16);
+
+    return canvas;
+  }
+
+  function buildSheetPrompt(points, meta) {
+    const lines = [];
+    lines.push('PROMPT PARA IA DE VÍDEO — NEX-FRAME', '');
+    lines.push(`Corrija o vídeo "${meta.video.name}" (duração ${meta.duration}) usando a imagem de feedback anexada.`);
+    lines.push('');
+    lines.push(
+      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado.',
+    );
+    lines.push('');
+    lines.push('Regras:');
+    lines.push('1. Altere somente os trechos indicados. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o resto.');
+    lines.push('2. Use o timecode de cada ponto e as marcações no frame para localizar exatamente o ajuste.');
+    lines.push('3. Quando houver referência, trate-a como alvo visual do resultado.');
+    lines.push('4. Mantenha a continuidade: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
+    lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
+    lines.push('');
+    lines.push('Pontos:');
+    points.forEach((point) => {
+      const label = point.intent === 'keep' ? 'Manter' : 'Ajustar';
+      const text = point.text ? point.text.replace(/\n+/g, ' ') : '(sem texto — siga as marcações no frame)';
+      lines.push(`${point.number}. ${point.timecode} — ${label}: ${text}`);
+    });
+    lines.push('');
+    lines.push('A imagem traz tudo em um único arquivo; não é necessário pedir os frames separados.');
+    return lines.join('\n');
+  }
+
+  function concatBytes(parts) {
+    const total = parts.reduce((sum, part) => sum + part.length, 0);
+    const output = new Uint8Array(total);
+    let offset = 0;
+    parts.forEach((part) => {
+      output.set(part, offset);
+      offset += part.length;
+    });
+    return output;
+  }
+
+  function pngChunk(type, data) {
+    const typeBytes = new TextEncoder().encode(type);
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, data.length);
+    const crcBytes = new Uint8Array(4);
+    new DataView(crcBytes.buffer).setUint32(0, crc32(concatBytes([typeBytes, data])));
+    return concatBytes([length, typeBytes, data, crcBytes]);
+  }
+
+  function buildItxt(keyword, text) {
+    const encoderLocal = new TextEncoder();
+    const key = new Uint8Array(keyword.split('').map((char) => char.charCodeAt(0)));
+    return concatBytes([
+      key,
+      new Uint8Array([0]),
+      new Uint8Array([0, 0]),
+      new Uint8Array([0, 0]),
+      encoderLocal.encode(text),
+    ]);
+  }
+
+  function addPngTextChunks(dataUrl, entries) {
+    const bytes = dataUrlToBytes(dataUrl);
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    for (let i = 0; i < signature.length; i += 1) {
+      if (bytes[i] !== signature[i]) return dataUrl;
+    }
+
+    const output = [bytes.subarray(0, 8)];
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 4);
+      const length = view.getUint32(0);
+      const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+      const total = 12 + length;
+      if (offset + total > bytes.length) break;
+      if (type === 'IEND') {
+        Object.entries(entries).forEach(([key, value]) => {
+          output.push(pngChunk('iTXt', buildItxt(key, String(value))));
+        });
+      }
+      output.push(bytes.subarray(offset, offset + total));
+      offset += total;
+      if (type === 'IEND') break;
+    }
+
+    return `data:image/png;base64,${bytesToBase64(concatBytes(output))}`;
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    return new Blob([dataUrlToBytes(dataUrl)], { type: 'image/png' });
+  }
+
+  async function exportForAI() {
+    if (!state.feedbacks.length) {
+      toast('Salve pelo menos um feedback antes de exportar.', { kind: 'warn', icon: 'i-export' });
+      return;
+    }
+    if (state.draft && draftHasContent()) {
+      const ok = await confirmDialog({
+        title: 'Exportar imagem',
+        message: 'Há um feedback aberto que ainda não foi salvo. Ele não entrará na imagem.',
+        confirm: 'Exportar assim',
+      });
+      if (!ok) return;
+    }
+    if (state.feedbacks.some((feedback) => !String(feedback.text || '').trim())) {
+      const ok = await confirmDialog({
+        title: 'Ponto sem descrição',
+        message: 'Um ou mais pontos não têm texto; a IA vai depender só das marcações no frame. Exportar assim?',
+        confirm: 'Exportar assim',
+      });
+      if (!ok) return;
+    }
+
+    els.exportBtn.disabled = true;
+    toast('Montando a imagem do feedback…', { icon: 'i-image', duration: 9000 });
+    try {
+      const meta = {
+        video: state.file || { name: 'vídeo' },
+        duration: fmt(state.duration),
+        width: state.width,
+        height: state.height,
+        exportedAt: new Date().toISOString(),
+      };
+      const points = state.feedbacks
+        .slice()
+        .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
+        .map((feedback, index) => ({
+          number: index + 1,
+          time: feedback.time,
+          timecode: fmt(feedback.time),
+          intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
+          text: feedback.text || '',
+          annotated: feedback.annotated || feedback.frame,
+          refs: feedback.refs || [],
+        }));
+
+      const canvas = await renderFeedbackSheet(points, meta);
+      const raw = canvas.toDataURL('image/png');
+      const prompt = buildSheetPrompt(points, meta);
+      const dataUrl = addPngTextChunks(raw, {
+        Title: `Feedback — ${meta.video.name}`,
+        Description: `Nex-Frame: ${points.length} ponto(s) de ajuste no vídeo ${meta.video.name}.`,
+        Prompt: prompt,
+        Video: meta.video.name,
+        Created: meta.exportedAt,
+      });
+
+      const name = `${slug(String(meta.video.name || 'video').replace(/\.[^.]+$/, ''))}-feedback-${stampNow()}.png`;
+      let file = null;
+      let dir = null;
+      try {
+        const response = await fetch('/api/export-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, base64: dataUrl.split(',')[1] }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        file = result.file || null;
+        dir = result.dir || null;
+      } catch (error) {
+        console.warn('Sem arquivo local:', error);
+      }
+
+      const blobUrl = file ? null : URL.createObjectURL(dataUrlToBlob(dataUrl));
+      state.lastExport = { name, file, dir, dataUrl, blobUrl, prompt, points, meta };
+      showExportModal();
+      toast(file ? 'Imagem salva na pasta exports.' : 'Imagem pronta: baixe o PNG.', { icon: 'i-image' });
+    } catch (error) {
+      console.error(error);
+      toast(`Não consegui montar a imagem: ${error.message}`, { kind: 'error' });
+    } finally {
+      els.exportBtn.disabled = state.feedbacks.length === 0;
+    }
+  }
+
+  function downloadUrl(dir) {
+    return `/api/download?dir=${encodeURIComponent(dir)}`;
+  }
+
+  function triggerDownload(url, filename) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      /* tenta o fallback abaixo */
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '-1000px';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function isLocalHost() {
+    const host = window.location.hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  }
+
+  function showExportModal() {
+    const data = state.lastExport;
+    if (!data) return;
+    const href = data.file ? `/api/file?path=${encodeURIComponent(data.file)}` : data.blobUrl;
+    const hasFile = Boolean(data.file);
+
+    els.exportTitle.textContent = hasFile ? 'Imagem pronta para a IA' : 'Imagem pronta para baixar';
+    els.exportSummary.textContent = `${data.points.length} ponto(s) em uma única imagem. Anexe o vídeo e esta imagem na IA — o prompt também está nos metadados.`;
+    els.exportPreview.src = data.dataUrl;
+    els.exportPreviewWrap.hidden = false;
+    els.exportPath.hidden = !hasFile;
+    if (hasFile) els.exportPathText.textContent = data.file;
+    if (href) {
+      els.downloadImageLink.href = href;
+      els.downloadImageLink.setAttribute('download', data.name);
+    }
+    els.downloadHint.hidden = !href;
+    if (href) {
+      els.downloadFallback.href = href;
+      els.downloadFallback.setAttribute('download', data.name);
+    }
+    els.openFolderBtn.hidden = !hasFile || !isLocalHost();
+    els.copyPathBtn.disabled = !hasFile;
+    els.copyPromptBtn.disabled = !data.prompt;
+    els.exportModal.hidden = false;
+    els.closeModalBtn.focus();
+  }
+
+  async function openExportFolder() {
+    const data = state.lastExport;
+    if (!data || (!data.file && !data.dir)) return;
+    try {
+      const response = await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data.file ? { file: data.file } : { dir: data.dir }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      toast('Pasta aberta no Explorador.', { icon: 'i-folder' });
+    } catch (error) {
+      console.warn(error);
+      toast('Não consegui abrir a pasta. Use o botão de copiar ao lado do caminho.', {
+        kind: 'warn',
+        icon: 'i-info',
+        duration: 7000,
+      });
+    }
+  }
+
+  async function downloadFullPackage() {
+    if (!state.feedbacks.length) {
+      toast('Salve pelo menos um feedback antes de baixar o pacote.', { kind: 'warn' });
+      return;
+    }
+    const button = els.downloadPackageBtn;
+    button.disabled = true;
+    toast('Gerando o pacote completo…', { icon: 'i-export', duration: 8000 });
+    try {
+      const data = buildExportPayload();
+      let dir = null;
+      try {
+        const response = await fetch('/api/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            folderName: data.folderName,
+            files: data.entries.map((entry) => ({ path: entry.name, base64: bytesToBase64(entry.bytes) })),
+          }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        dir = result.dir || null;
+      } catch (error) {
+        console.warn('Pacote sem pasta local:', error);
+      }
+
+      if (dir) {
+        triggerDownload(downloadUrl(dir), `${data.folderName}.zip`);
+      } else {
+        const url = URL.createObjectURL(makeZip(data.entries));
+        triggerDownload(url, `${data.folderName}.zip`);
+        setTimeout(() => URL.revokeObjectURL(url), 6000);
+      }
+      toast('Baixando o pacote completo…', { icon: 'i-download' });
+    } catch (error) {
+      console.error(error);
+      toast(`Não consegui gerar o pacote: ${error.message}`, { kind: 'error' });
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /* ---------------------------------------------------------
+     Eventos
+     --------------------------------------------------------- */
+
+  async function loadDevices() {
+    try {
+      const response = await fetch('/api/ping');
+      if (!response.ok) return;
+      const data = await response.json();
+      state.lan = Array.isArray(data.lan) ? data.lan : [];
+      if (state.lan.length && window.innerWidth > 900) els.deviceBtn.hidden = false;
+    } catch {
+      /* servidor offline: o app continua funcionando no arquivo local */
+    }
+  }
+
+  function showDeviceModal() {
+    els.deviceList.innerHTML = '';
+    if (!state.lan.length) {
+      const empty = document.createElement('p');
+      empty.className = 'device-empty';
+      empty.textContent = 'Nenhum endereço de rede encontrado. Verifique se o PC está conectado ao Wi-Fi ou ao cabo.';
+      els.deviceList.append(empty);
+    } else {
+      state.lan.forEach((entry) => {
+        const row = document.createElement('div');
+        row.className = 'device-row';
+        const code = document.createElement('code');
+        code.textContent = entry.url;
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'icon-btn copy-path';
+        copy.title = 'Copiar endereço';
+        copy.setAttribute('aria-label', 'Copiar endereço');
+        copy.innerHTML = '<svg class="icon"><use href="#i-copy"/></svg>';
+        copy.addEventListener('click', async () => {
+          const ok = await copyText(entry.url);
+          toast(ok ? 'Endereço copiado.' : 'Não consegui copiar.', {
+            kind: ok ? '' : 'warn',
+            icon: ok ? 'i-copy' : 'i-info',
+          });
+        });
+        row.append(code, copy);
+        els.deviceList.append(row);
+      });
+    }
+    els.deviceModal.hidden = false;
+    els.closeDeviceBtn.focus();
+  }
+
+  function wireEvents() {
+    els.openVideoBtn.addEventListener('click', () => els.videoInput.click());
+    els.openVideoBtn2.addEventListener('click', () => els.videoInput.click());
+    els.videoInput.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (file) openVideo(file);
+    });
+
+    els.exportBtn.addEventListener('click', exportForAI);
+
+    els.playBtn.addEventListener('click', togglePlay);
+    els.video.addEventListener('click', togglePlay);
+    els.video.addEventListener('play', updatePlayIcon);
+    els.video.addEventListener('pause', updatePlayIcon);
+    els.video.addEventListener('loadedmetadata', onMetadata);
+    els.video.addEventListener('timeupdate', () => {
+      if (!state.scrubbing) syncSeek();
+    });
+    els.video.addEventListener('seeked', syncSeek);
+    els.video.addEventListener('error', () => {
+      if (!state.file) return;
+      toast('Não consegui abrir este vídeo. Tente MP4 (H.264) ou WebM.', { kind: 'error', icon: 'i-film', duration: 7000 });
+      els.player.classList.remove('has-video');
+      els.playerFile.hidden = true;
+      els.captureBtn.disabled = true;
+    });
+
+    els.seek.addEventListener('pointerdown', () => {
+      state.scrubbing = true;
+    });
+    window.addEventListener('pointerup', () => {
+      state.scrubbing = false;
+    });
+    els.seek.addEventListener('input', () => {
+      const duration = state.duration || 0;
+      if (!duration) return;
+      els.video.currentTime = clamp(parseFloat(els.seek.value), 0, duration);
+      els.seek.style.setProperty('--pct', `${(els.video.currentTime / duration) * 100}%`);
+      updateTimeLabel();
+    });
+
+    els.muteBtn.addEventListener('click', () => {
+      els.video.muted = !els.video.muted;
+      updateMuteIcon();
+    });
+
+    els.fsBtn.addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else els.player.requestFullscreen().catch(() => toast('Tela cheia não disponível.', { kind: 'warn' }));
+    });
+
+    els.captureBtn.addEventListener('click', captureFrame);
+
+    $$('.tool[data-tool]').forEach((button) => {
+      button.addEventListener('click', () => setTool(button.dataset.tool));
+    });
+    $$('.swatch').forEach((button) => {
+      button.addEventListener('click', () => setColor(button.dataset.color));
+    });
+    els.undoBtn.addEventListener('click', () => {
+      if (!state.draft || !state.draft.strokes.length) return;
+      state.draft.strokes.pop();
+      redraw();
+      updateToolState();
+    });
+    els.clearBtn.addEventListener('click', () => {
+      if (!state.draft || !state.draft.strokes.length) return;
+      state.draft.strokes = [];
+      redraw();
+      updateToolState();
+    });
+
+    $$('.seg-btn').forEach((button) => {
+      button.addEventListener('click', () => setSentiment(button.dataset.sent));
+    });
+
+    els.frameCanvas.addEventListener('pointerdown', (event) => {
+      if (!state.draft || !state.frameImg || !state.frameImg.complete || event.button !== 0) return;
+      event.preventDefault();
+      els.frameCanvas.setPointerCapture(event.pointerId);
+      const point = canvasPoint(event);
+      const stroke = {
+        tool: state.tool,
+        color: state.color,
+        width: strokeWidth(),
+        points: state.tool === 'pen' ? [point] : [point, { ...point }],
+      };
+      state.draft.strokes.push(stroke);
+      state.drawing = stroke;
+      redraw();
+    });
+
+    els.frameCanvas.addEventListener('pointermove', (event) => {
+      if (!state.drawing) return;
+      const point = canvasPoint(event);
+      if (state.drawing.tool === 'pen') state.drawing.points.push(point);
+      else state.drawing.points[1] = point;
+      redraw();
+    });
+
+    const endDraw = (event) => {
+      if (!state.drawing) return;
+      state.drawing = null;
+      updateToolState();
+      try {
+        els.frameCanvas.releasePointerCapture(event.pointerId);
+      } catch {
+        /* ignora */
+      }
+    };
+    els.frameCanvas.addEventListener('pointerup', endDraw);
+    els.frameCanvas.addEventListener('pointercancel', endDraw);
+
+    els.noteText.addEventListener('input', autoGrowNote);
+    els.micBtn.addEventListener('click', toggleMic);
+
+    els.refBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      els.refInput.click();
+    });
+    els.refZone.addEventListener('click', (event) => {
+      if (event.target.closest('#refBtn, .ref-thumb, .ref-del')) return;
+      els.refInput.click();
+    });
+    els.refInput.addEventListener('change', (event) => {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      addRefFiles(files);
+    });
+    ['dragenter', 'dragover'].forEach((name) => {
+      els.refZone.addEventListener(name, (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        els.refZone.classList.add('is-drop');
+      });
+    });
+    ['dragleave', 'drop'].forEach((name) => {
+      els.refZone.addEventListener(name, (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        els.refZone.classList.remove('is-drop');
+      });
+    });
+    els.refZone.addEventListener('drop', (event) => {
+      const files = Array.from(event.dataTransfer ? event.dataTransfer.files : []);
+      if (files.length) addRefFiles(files);
+    });
+
+    els.saveFeedbackBtn.addEventListener('click', saveFeedback);
+    els.discardDraftBtn.addEventListener('click', async () => {
+      if (!state.draft) return;
+      if (draftHasContent()) {
+        const ok = await confirmDialog({
+          title: 'Descartar feedback',
+          message: 'Anotações, desenhos e referências deste frame serão perdidos.',
+          confirm: 'Descartar',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      resetDraft();
+      toast('Feedback descartado.');
+    });
+
+    els.feedbackList.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-act]');
+      if (!target) return;
+      const card = target.closest('.fb-card');
+      if (!card) return;
+      const feedback = state.feedbacks.find((item) => item.id === card.dataset.id);
+      if (!feedback) return;
+      switch (target.dataset.act) {
+        case 'view':
+          openLightbox(feedback.annotated || feedback.frame, `Frame · ${fmt(feedback.time)}`);
+          break;
+        case 'jump':
+          jumpTo(feedback);
+          break;
+        case 'edit':
+          editFeedback(feedback);
+          break;
+        case 'del':
+          deleteFeedback(feedback);
+          break;
+        default:
+          break;
+      }
+    });
+
+    els.clearAllBtn.addEventListener('click', clearAll);
+
+    els.closeModalBtn.addEventListener('click', () => {
+      els.exportModal.hidden = true;
+    });
+    els.exportModal.addEventListener('mousedown', (event) => {
+      if (event.target === els.exportModal) els.exportModal.hidden = true;
+    });
+    els.openFolderBtn.addEventListener('click', openExportFolder);
+    els.downloadPackageBtn.addEventListener('click', downloadFullPackage);
+    els.copyPromptBtn.addEventListener('click', async () => {
+      const prompt = state.lastExport && state.lastExport.prompt;
+      if (!prompt) return;
+      const ok = await copyText(prompt);
+      toast(ok ? 'Prompt copiado. Cole junto com a imagem.' : 'Não consegui copiar o prompt.', {
+        kind: ok ? '' : 'warn',
+        icon: ok ? 'i-copy' : 'i-info',
+      });
+    });
+    els.downloadImageLink.addEventListener('click', () => {
+      toast(`Baixando ${state.lastExport ? state.lastExport.name : 'a imagem'}…`, {
+        icon: 'i-download',
+        duration: 4000,
+      });
+    });
+    els.exportPreview.addEventListener('click', () => {
+      if (state.lastExport && state.lastExport.dataUrl) openLightbox(state.lastExport.dataUrl, 'Imagem para IA');
+    });
+    els.copyPathBtn.addEventListener('click', async () => {
+      const file = state.lastExport && state.lastExport.file;
+      if (!file) return;
+      const ok = await copyText(file);
+      toast(ok ? 'Caminho copiado.' : 'Não consegui copiar. Selecione o caminho manualmente.', {
+        kind: ok ? '' : 'warn',
+        icon: ok ? 'i-copy' : 'i-info',
+      });
+    });
+
+    els.deviceBtn.addEventListener('click', showDeviceModal);
+    els.closeDeviceBtn.addEventListener('click', () => {
+      els.deviceModal.hidden = true;
+    });
+    els.deviceModal.addEventListener('mousedown', (event) => {
+      if (event.target === els.deviceModal) els.deviceModal.hidden = true;
+    });
+
+    els.confirmOk.addEventListener('click', () => settleConfirm(true));
+    els.confirmCancel.addEventListener('click', () => settleConfirm(false));
+    els.confirmModal.addEventListener('mousedown', (event) => {
+      if (event.target === els.confirmModal) settleConfirm(false);
+    });
+
+    els.lightboxClose.addEventListener('click', closeLightbox);
+    els.lightbox.addEventListener('click', (event) => {
+      if (event.target === els.lightbox) closeLightbox();
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.file) layoutPlayer();
+    });
+
+    window.addEventListener('dragover', (event) => {
+      event.preventDefault();
+    });
+    window.addEventListener('drop', (event) => {
+      if (event.target.closest('#refZone')) return;
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer ? event.dataTransfer.files : []);
+      if (!files.length) return;
+      const video = files.find(
+        (file) => (file.type || '').startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|ogv|avi)$/i.test(file.name || ''),
+      );
+      if (video) openVideo(video);
+      else if ((files[0].type || '').startsWith('image/') && state.draft) addRefFiles(files);
+      else toast('Solte um vídeo ou uma imagem de referência.', { kind: 'warn' });
+    });
+
+    document.addEventListener('paste', (event) => {
+      if (!state.draft) return;
+      const files = Array.from((event.clipboardData && event.clipboardData.items) || [])
+        .filter((item) => (item.type || '').startsWith('image/'))
+        .map((item) => item.getAsFile())
+        .filter(Boolean);
+      if (files.length) addRefFiles(files);
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (!els.lightbox.hidden) {
+          closeLightbox();
+          return;
+        }
+        if (!els.confirmModal.hidden) {
+          settleConfirm(false);
+          return;
+        }
+        if (!els.exportModal.hidden) {
+          els.exportModal.hidden = true;
+          return;
+        }
+        if (!els.deviceModal.hidden) {
+          els.deviceModal.hidden = true;
+          return;
+        }
+        if (state.mic.listening) {
+          stopMic();
+          return;
+        }
+      }
+      if (!els.confirmModal.hidden || !els.exportModal.hidden || !els.deviceModal.hidden || !els.lightbox.hidden) return;
+
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !els.panelBody.hidden) {
+        event.preventDefault();
+        saveFeedback();
+        return;
+      }
+
+      const target = event.target;
+      const editable =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (editable) return;
+
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key.toLowerCase() === 'z' && !els.panelBody.hidden && state.draft && state.draft.strokes.length) {
+          event.preventDefault();
+          state.draft.strokes.pop();
+          redraw();
+          updateToolState();
+        }
+        return;
+      }
+
+      switch (event.code) {
+        case 'Space':
+          event.preventDefault();
+          togglePlay();
+          break;
+        case 'ArrowRight':
+          event.preventDefault();
+          step(event.shiftKey ? 1 : 1 / 30);
+          break;
+        case 'ArrowLeft':
+          event.preventDefault();
+          step(event.shiftKey ? -1 : -1 / 30);
+          break;
+        default:
+          break;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'c') {
+        event.preventDefault();
+        captureFrame();
+      } else if (key === 's' && !els.panelBody.hidden) {
+        event.preventDefault();
+        saveFeedback();
+      } else if (key === 'm' && !els.panelBody.hidden) {
+        event.preventDefault();
+        toggleMic();
+      } else if (!els.panelBody.hidden && ['p', 'a', 'r', 'e'].includes(key)) {
+        setTool({ p: 'pen', a: 'arrow', r: 'rect', e: 'ellipse' }[key]);
+      }
+    });
+
+    window.addEventListener('beforeunload', (event) => {
+      if (state.draft && draftHasContent()) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && state.projectKey) persist();
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+    });
+  }
+
+  /* ---------------------------------------------------------
+     Init
+     --------------------------------------------------------- */
+
+  function init() {
+    wireEvents();
+    renderList();
+    loadDevices();
+    updatePlayIcon();
+    updateMuteIcon();
+    setTool('pen');
+    setColor('#FF4D0D');
+    els.exportBtn.disabled = true;
+    els.captureBtn.disabled = true;
+
+    try {
+      if (window.self !== window.top) {
+        els.frameHint.hidden = false;
+        els.openTabLink.href = window.location.href;
+      }
+    } catch {
+      els.frameHint.hidden = false;
+      els.openTabLink.href = window.location.href;
+    }
+
+    // API de inspeção (útil para testes e para depurar no console)
+    const api = {
+      state,
+      els,
+      openVideo,
+      captureFrame,
+      saveFeedback,
+      exportForAI,
+      renderList,
+      startDraft,
+      resetDraft,
+      buildExportPayload,
+      makeZip,
+      DB,
+    };
+    window.NexFrame = api;
+    window.FrameFix = api; // compatibilidade com versões anteriores
+  }
+
+  init();
+})();

@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Nex-Frame — Feedback visual para vídeos com IA</title>
+  <link rel="icon" type="image/png" href="icon-64.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#F6F3ED">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M8.4 5.1v13.8a1 1 0 0 0 1.54.84l10.7-6.9a1 1 0 0 0 0-1.68L9.94 4.26A1 1 0 0 0 8.4 5.1Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6a1 1 0 0 0 1.53.85l10.6-6.8a1 1 0 0 0 0-1.7L9.53 4.35A1 1 0 0 0 8 5.2Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 9.2A2.2 2.2 0 0 1 5.2 7h1.9l1.4-2.3a1 1 0 0 1 .85-.47h5.3a1 1 0 0 1 .85.47L16.9 7h1.9A2.2 2.2 0 0 1 21 9.2v8.6a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 17.8Z"/><circle cx="12" cy="13.4" r="3.7"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.4A2.4 2.4 0 0 1 5.4 5h3.3a1 1 0 0 1 .8.4L11.2 7.5h7.4A2.4 2.4 0 0 1 21 9.9v7.7a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 17.6Z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11.2" rx="3"/><path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0M12 17.8V21M9 21h6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 4.3-1.1L19.1 8.1a2.2 2.2 0 0 0-3.1-3.1L5.3 15.8 4 20Z"/><path d="m14.5 6.5 3.1 3.1"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5.5 18.5 18 6"/><path d="M9.6 6H18v8.4"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="4.2" y="4.2" width="15.6" height="15.6" rx="2.6"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.2" ry="7.4"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 9.3h10.2a5.2 5.2 0 0 1 0 10.4H8.4"/><path d="m8 5.3-4 4 4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.2 7V4.9h5.6V7M6.6 7l.8 12.3h9.2L17.4 7"/><path d="M10.2 11v4.8M13.8 11v4.8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.6 4.6 4.6L19.2 7"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3 1.9"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.4h3.4L12 5.4v13.2L7.4 14.6H4Z"/><path d="M15.4 9a4.4 4.4 0 0 1 0 6"/><path d="M18 6.5a8.2 8.2 0 0 1 0 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.4h3.4L12 5.4v13.2L7.4 14.6H4Z"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8.5 3.5H3.5v5M15.5 3.5h5v5M20.5 15.5v5h-5M3.5 15.5v5h5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16.2V4.2"/><path d="m7.2 9 4.8-4.8L16.8 9"/><path d="M4 15v3.6A1.4 1.4 0 0 0 5.4 20h13.2a1.4 1.4 0 0 0 1.4-1.4V15"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11.4"/><path d="m7.2 10.6 4.8 4.8 4.8-4.8"/><path d="M4 19.4h16"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.2" y="4.4" width="17.6" height="15.2" rx="2.6"/><circle cx="8.6" cy="9.8" r="1.7"/><path d="m4 17.6 5-4.6 4 3.5 3.2-2.7 3.8 3.4"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.2" y="4.2" width="17.6" height="15.6" rx="2.4"/><path d="M3.2 9.2h17.6M3.2 14.8h17.6M8.4 4.2v15.6M15.6 4.2v15.6"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="m11.4 3.6 1.9 4.9 4.9 1.9-4.9 1.9-1.9 4.9-1.9-4.9-4.9-1.9 4.9-1.9Z"/><path d="m18.4 14.4.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9Z"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11.4 12.6"/><path d="M9.5 5.2H6.4A2.4 2.4 0 0 0 4 7.6v10A2.4 2.4 0 0 0 6.4 20h10a2.4 2.4 0 0 0 2.4-2.4v-3.1"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8.4 6.4h11.2M8.4 12h11.2M8.4 17.6h11.2"/><circle cx="4.6" cy="6.4" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="17.6" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5.2"/><circle cx="12" cy="7.9" r="1.05" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.2"/><path d="M15.5 8.5V6.2A2.2 2.2 0 0 0 13.3 4H6.2A2.2 2.2 0 0 0 4 6.2v7.1a2.2 2.2 0 0 0 2.2 2.2h2.3"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.6" width="10" height="18.8" rx="2.6"/><path d="M10.8 5.2h2.4"/><circle cx="12" cy="18.3" r=".9" fill="currentColor" stroke="none"/></symbol>
+</svg>
+
+<header class="topbar">
+  <a class="brand" href="#" aria-label="Nex-Frame — início">
+    <span class="brand-mark"><img src="icon-64.png" alt="" width="46" height="46"></span>
+    <span class="brand-name">Nex-Frame</span>
+    <span class="brand-divider" aria-hidden="true"></span>
+    <span class="brand-tag">Feedback visual para vídeos com IA</span>
+  </a>
+  <div class="topbar-actions">
+    <button class="btn btn-quiet" id="openVideoBtn" type="button" title="Abrir vídeo">
+      <svg class="icon"><use href="#i-folder"/></svg><span>Abrir vídeo</span>
+    </button>
+    <button class="btn btn-primary" id="exportBtn" type="button" title="Exportar pacote para IA" disabled>
+      <svg class="icon"><use href="#i-export"/></svg><span>Exportar para IA</span>
+    </button>
+    <button class="btn btn-quiet device-btn" id="deviceBtn" type="button" title="Abrir no celular ou tablet" aria-label="Abrir no celular ou tablet" hidden>
+      <svg class="icon"><use href="#i-phone"/></svg><span>No celular</span>
+    </button>
+    <span class="avatar" title="Projeto salvo neste computador">CH</span>
+  </div>
+</header>
+
+<main class="workspace">
+  <section class="panel player-panel">
+    <div class="player-wrap" id="playerWrap">
+      <div class="player" id="player">
+        <video id="video" playsinline preload="metadata"></video>
+
+        <div class="player-file" id="playerFile" hidden>
+          <svg class="icon"><use href="#i-film"/></svg>
+          <span id="playerFileName"></span>
+        </div>
+
+        <div class="player-empty" id="playerEmpty">
+          <span class="empty-badge"><svg class="icon"><use href="#i-camera"/></svg></span>
+          <h3>Arraste um vídeo para cá</h3>
+          <p>MP4, MOV, WebM ou MKV — o vídeo não sai do seu computador.</p>
+          <button class="btn btn-primary" id="openVideoBtn2" type="button">
+            <svg class="icon"><use href="#i-folder"/></svg> Escolher arquivo
+          </button>
+        </div>
+
+        <div class="player-controls" id="playerControls">
+          <button class="ctrl" id="playBtn" type="button" aria-label="Reproduzir" title="Play / pause (Espaço)">
+            <svg class="icon" viewBox="0 0 24 24"><use href="#i-play"/></svg>
+          </button>
+          <div class="seek-wrap">
+            <div class="markers" id="markers"></div>
+            <input class="seek" id="seek" type="range" min="0" max="0" step="0.001" value="0" aria-label="Progresso do vídeo">
+          </div>
+          <span class="time" id="timeLabel">00:00 / 00:00</span>
+          <button class="ctrl" id="muteBtn" type="button" aria-label="Silenciar" title="Silenciar">
+            <svg class="icon" viewBox="0 0 24 24"><use href="#i-volume"/></svg>
+          </button>
+          <button class="ctrl" id="fsBtn" type="button" aria-label="Tela cheia" title="Tela cheia">
+            <svg class="icon"><use href="#i-expand"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="capture-row">
+      <button class="btn-capture" id="captureBtn" type="button" disabled>
+        <svg class="icon"><use href="#i-camera"/></svg>
+        <span>Capturar frame</span>
+        <kbd>C</kbd>
+      </button>
+    </div>
+    <p class="shortcuts">Espaço play/pause · ← → um quadro · <b>C</b> capturar · <b>S</b> salvar · <b>M</b> ditar</p>
+  </section>
+
+  <aside class="panel feedback-panel" id="feedbackPanel" aria-label="Feedback do frame">
+    <div class="panel-head">
+      <h2>Feedback do frame</h2>
+      <div class="head-right">
+        <div class="time-badge" id="frameTimeBadge" title="Timecode do frame">
+          <svg class="icon"><use href="#i-clock"/></svg>
+          <span id="timeBadgeText">sem frame</span>
+        </div>
+        <button class="icon-btn" id="discardDraftBtn" type="button" title="Descartar este feedback" aria-label="Descartar este feedback" hidden>
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="panel-empty" id="panelEmpty">
+      <span class="pe-illustration"><svg class="icon"><use href="#i-camera"/></svg></span>
+      <h3>Nenhum frame ainda</h3>
+      <p>Dê play, pause no ponto que te incomoda e capture o frame. Aqui você desenha, escreve, dita e sobe a referência.</p>
+    </div>
+
+    <div class="panel-body" id="panelBody" hidden>
+      <div class="editor">
+        <div class="tool-rail" role="toolbar" aria-label="Ferramentas de desenho">
+          <button class="tool is-active" data-tool="pen" type="button" title="Caneta (P)" aria-label="Caneta">
+            <svg class="icon"><use href="#i-pen"/></svg>
+          </button>
+          <button class="tool" data-tool="arrow" type="button" title="Seta (A)" aria-label="Seta">
+            <svg class="icon"><use href="#i-arrow"/></svg>
+          </button>
+          <button class="tool" data-tool="rect" type="button" title="Retângulo (R)" aria-label="Retângulo">
+            <svg class="icon"><use href="#i-square"/></svg>
+          </button>
+          <button class="tool" data-tool="ellipse" type="button" title="Círculo (E)" aria-label="Círculo">
+            <svg class="icon"><use href="#i-circle"/></svg>
+          </button>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button class="tool" id="undoBtn" type="button" title="Desfazer (Ctrl+Z)" aria-label="Desfazer">
+            <svg class="icon"><use href="#i-undo"/></svg>
+          </button>
+          <button class="tool" id="clearBtn" type="button" title="Limpar desenhos" aria-label="Limpar desenhos">
+            <svg class="icon"><use href="#i-trash"/></svg>
+          </button>
+        </div>
+
+        <div class="frame-box" id="frameBox">
+          <canvas id="frameCanvas" aria-label="Frame capturado para anotar"></canvas>
+          <div class="colors" id="colors" role="group" aria-label="Cor do traço">
+            <button class="swatch is-active" data-color="#FF4D0D" style="--swatch:#FF4D0D" type="button" title="Laranja" aria-label="Laranja"></button>
+            <button class="swatch" data-color="#FFFFFF" style="--swatch:#FFFFFF" type="button" title="Branco" aria-label="Branco"></button>
+            <button class="swatch" data-color="#E11D48" style="--swatch:#E11D48" type="button" title="Vermelho" aria-label="Vermelho"></button>
+            <button class="swatch" data-color="#111111" style="--swatch:#111111" type="button" title="Preto" aria-label="Preto"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="note-row">
+        <textarea id="noteText" rows="3" placeholder="Descreva o que precisa ser ajustado neste trecho…" spellcheck="true"></textarea>
+        <button class="mic-btn" id="micBtn" type="button" title="Ditar por voz" aria-label="Ditar por voz">
+          <svg class="icon"><use href="#i-mic"/></svg>
+        </button>
+      </div>
+      <div class="mic-status" id="micStatus" hidden>
+        <span class="dot"></span><span id="micStatusText">Ouvindo…</span>
+      </div>
+      <p class="dictation-hint" id="dictationHint" hidden>
+        Neste aparelho o ditado do app não abre o microfone. Toque no campo acima e use o microfone do teclado (Gboard/Siri) — no PC, o botão do microfone funciona.
+      </p>
+
+      <div class="panel-row">
+        <div class="seg" id="sentiment" role="group" aria-label="Intenção do feedback">
+          <button class="seg-btn is-active" data-sent="fix" type="button">
+            <svg class="icon"><use href="#i-x"/></svg> Ajustar
+          </button>
+          <button class="seg-btn" data-sent="keep" type="button">
+            <svg class="icon"><use href="#i-check"/></svg> Manter
+          </button>
+        </div>
+      </div>
+
+      <div class="ref-zone" id="refZone">
+        <div class="ref-head">
+          <span class="ref-icon"><svg class="icon"><use href="#i-image"/></svg></span>
+          <div class="ref-copy">
+            <strong>Imagem de referência</strong>
+            <span>Envie um exemplo do resultado desejado</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="refBtn" type="button">
+            <svg class="icon"><use href="#i-upload"/></svg> Enviar
+          </button>
+        </div>
+        <div class="ref-list" id="refList" hidden></div>
+        <input type="file" id="refInput" accept="image/*" multiple hidden>
+      </div>
+
+      <button class="btn btn-primary btn-block btn-save" id="saveFeedbackBtn" type="button">
+        <svg class="icon"><use href="#i-check"/></svg><span id="saveFeedbackLabel">Salvar feedback</span>
+      </button>
+      <p class="panel-hint" id="saveHint">O ponto será salvo com o timecode do frame.</p>
+    </div>
+  </aside>
+</main>
+
+<section class="library" aria-label="Feedbacks salvos">
+  <div class="library-head">
+    <div>
+      <h2>Feedbacks <span class="count-pill" id="countPill">0</span></h2>
+      <p class="library-sub">Cada ponto vira uma entrada no arquivo que a IA recebe.</p>
+    </div>
+    <div class="library-actions">
+      <span class="save-status" id="saveStatus" hidden><span class="save-dot"></span><span id="saveStatusText">Salvo</span></span>
+      <button class="btn btn-quiet btn-sm" id="clearAllBtn" type="button" hidden>Limpar tudo</button>
+    </div>
+  </div>
+
+  <div class="feedback-list" id="feedbackList"></div>
+
+  <div class="list-empty" id="listEmpty">
+    <span class="pe-illustration"><svg class="icon"><use href="#i-list"/></svg></span>
+    <div>
+      <h3>Nenhum feedback ainda</h3>
+      <p>Pause o vídeo no ponto que te incomoda, capture o frame e escreva o que mudar. Os pontos aparecem aqui na ordem do vídeo.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="app-foot">Nex-Frame · Seus vídeos, frames e feedbacks ficam só neste computador.</footer>
+
+<div class="lightbox" id="lightbox" hidden>
+  <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Fechar">
+    <svg class="icon"><use href="#i-x"/></svg>
+  </button>
+  <figure>
+    <img id="lightboxImg" alt="Frame ampliado">
+    <figcaption id="lightboxCaption"></figcaption>
+  </figure>
+</div>
+
+<div class="modal" id="exportModal" hidden>
+  <div class="modal-card modal-card--export" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-check"/></svg></span>
+    <h3 id="exportTitle">Imagem pronta para a IA</h3>
+    <p class="modal-sub" id="exportSummary"></p>
+    <div class="export-preview" id="exportPreviewWrap" hidden>
+      <img id="exportPreview" alt="Prévia da imagem de feedback" title="Clique para ampliar">
+    </div>
+    <div class="export-path" id="exportPath" hidden>
+      <span>Arquivo</span>
+      <div class="export-path-line">
+        <code id="exportPathText"></code>
+        <button class="icon-btn copy-path" id="copyPathBtn" type="button" title="Copiar caminho" aria-label="Copiar caminho">
+          <svg class="icon"><use href="#i-copy"/></svg>
+        </button>
+      </div>
+    </div>
+    <p class="frame-hint" id="frameHint" hidden>
+      Você está vendo o Nex-Frame dentro de outra página. Para abrir pastas e baixar arquivos, <a id="openTabLink" href="#" target="_blank" rel="noopener">abra em uma aba do navegador</a>.
+    </p>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="closeModalBtn" type="button">Fechar</button>
+      <button class="btn btn-outline" id="copyPromptBtn" type="button">
+        <svg class="icon"><use href="#i-copy"/></svg> Copiar prompt
+      </button>
+      <button class="btn btn-outline" id="openFolderBtn" type="button" hidden>
+        <svg class="icon"><use href="#i-open"/></svg> Abrir pasta
+      </button>
+      <a class="btn btn-primary" id="downloadImageLink" href="#" download>
+        <svg class="icon"><use href="#i-download"/></svg> Baixar PNG
+      </a>
+    </div>
+    <p class="download-hint" id="downloadHint" hidden>
+      O download não começou? <a id="downloadFallback" href="#" target="_blank" rel="noopener">Abrir a imagem em outra aba</a>.
+    </p>
+    <p class="export-extra">
+      <button class="link-btn" id="downloadPackageBtn" type="button">Baixar pacote completo (.zip com JSON e imagens)</button>
+    </p>
+  </div>
+</div>
+
+<div class="modal" id="deviceModal" hidden>
+  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="deviceTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-phone"/></svg></span>
+    <h3 id="deviceTitle">Abrir no celular ou tablet</h3>
+    <p class="modal-sub">Deixe o aparelho na mesma rede Wi-Fi deste PC e abra um destes endereços:</p>
+    <div class="device-list" id="deviceList"></div>
+    <p class="device-note">Se não abrir, permita o Node.js no firewall quando o Windows perguntar.</p>
+    <p class="device-note">No celular, o ditado do app não funciona em HTTP. Use o microfone do teclado (Gboard/Siri) no campo de texto. No PC, abra <b>http://127.0.0.1:4317</b> para o microfone do app funcionar.</p>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="closeDeviceBtn" type="button">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="confirmModal" hidden>
+  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle">Tem certeza?</h3>
+    <p class="modal-sub" id="confirmText"></p>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="confirmCancel" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="confirmOk" type="button">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<input type="file" id="videoInput" accept="video/*" hidden>
+
+<script src="app.js" defer></script>
+</body>
+</html>

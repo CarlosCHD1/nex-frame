@@ -1,0 +1,10 @@
+﻿exports/
+.shots/
+node_modules/
+dist/
+installer/bin/
+installer/payload.zip
+nexframe-*.png
+*.log
+.DS_Store
+Thumbs.db

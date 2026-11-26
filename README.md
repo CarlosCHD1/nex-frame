@@ -1,0 +1,223 @@
+# Nex-Frame
+
+Aplicação local para revisar vídeos gerados por IA: você pausa no ponto que te incomoda, captura o frame, desenha em cima, escreve (ou dita) o que mudar, sobe uma imagem de referência e salva. No fim, exporta **uma única imagem PNG** com frame, anotações, texto, referência, timecode e o prompt dentro — para o Opus, o Gemini ou qualquer modelo de vídeo entender sem confusão de arquivos.
+
+O vídeo não sai do seu computador. O Nex-Frame roda no navegador, com um servidor local mínimo, e também abre no celular e no tablet pela mesma rede Wi-Fi.
+
+O logotipo é o mesmo do Nexflow.
+
+![Interface do Nex-Frame](preview.png)
+
+---
+
+## Como abrir no PC
+
+1. Tenha o **Node.js** instalado (versão 20 ou mais nova — testado com a 24).
+2. Dê **dois cliques em `Abrir Nex-Frame.cmd`** (na pasta acima) ou em `framefix\Nex-Frame.cmd`.
+3. O navegador abre em `http://127.0.0.1:4317`. A janela preta mostra também o endereço para celular/tablet.
+4. Para fechar o app, feche a janela preta (ou aperte `Ctrl+C` nela).
+
+A janela preta é o servidor. Ela precisa ficar aberta enquanto você usa o Nex-Frame.
+
+> Se você abrir o `public/index.html` direto no navegador, a interface funciona, mas a imagem é baixada pelo navegador (sem gravar em `exports` nem abrir a pasta).
+
+---
+
+## No celular e no tablet
+
+O app é servido pelo PC. Os aparelhos precisam estar na **mesma rede Wi-Fi**:
+
+1. No PC, clique em **No celular** (no topo do app) ou leia o endereço na janela preta.
+2. No celular/tablet, abra esse endereço no navegador, por exemplo `http://192.168.1.170:4317`.
+3. Se o Windows perguntar, **permita o Node.js no firewall**. Sem isso o celular não conecta.
+4. Para virar atalho, use “Adicionar à tela de início” no navegador do aparelho.
+
+Cada aparelho abre o seu próprio vídeo; o projeto (feedbacks) fica salvo no navegador daquele aparelho. A imagem exportada é gerada no aparelho e salva na pasta `exports` do PC, além de ser baixada no aparelho.
+
+**Microfone no celular/tablet:** o ditado do app só abre o microfone em HTTPS ou em `localhost`. Pela rede local em HTTP, use o **microfone do teclado** (Gboard no Android, ditado do iOS) dentro da caixa de texto — o app mostra esse aviso. No PC, o botão do microfone do app funciona normalmente.
+
+> A rede local é aberta para quem estiver nela. Use em uma rede confiável (casa, escritório). O Nex-Frame não tem senha.
+
+---
+
+## O fluxo
+
+1. **Abrir vídeo** — arraste o arquivo ou clique em *Abrir vídeo*. MP4 (H.264), MOV e WebM funcionam no Chrome/Edge. MKV pode funcionar, depende do codec.
+2. **Assistir e pausar** no segundo que te incomoda.
+3. **Capturar frame** (`C`) — o frame exato vai para o painel da direita.
+4. **Desenhar** o que está errado: caneta, seta, retângulo ou elipse. Escolha a cor na bolinha no canto do frame. `Ctrl+Z` desfaz.
+5. **Escrever** o que mudar. O botão do microfone dita em português (veja abaixo).
+6. **Marcar a intenção** — *Ajustar* (o padrão) ou *Manter* (aquele take que você gostou e a IA deve preservar).
+7. **Subir uma imagem de referência** (opcional) — o resultado que você quer. Arraste, cole (`Ctrl+V`) ou escolha o arquivo. Até 6 por ponto.
+8. **Salvar feedback** (`S` ou `Ctrl+Enter`). O vídeo volta a tocar sozinho.
+9. Repita no próximo ponto. Cada feedback vira um cartão embaixo, na ordem do vídeo, e um marcador na barra de progresso.
+10. **Exportar para IA** — monta uma única imagem e mostra a prévia, com **Baixar PNG** e **Copiar prompt**.
+
+![Editor de frame com desenho, texto e referência](preview-editor.png)
+
+Clicar em um cartão abre o frame ampliado. Os botões do cartão levam ao tempo exato, editam ou excluem o ponto.
+
+---
+
+## Atalhos
+
+| Tecla | Ação |
+| --- | --- |
+| `Espaço` | Play / pause |
+| `←` `→` | Um quadro (com `Shift`, um segundo) |
+| `C` | Capturar frame |
+| `S` | Salvar feedback |
+| `Ctrl+Enter` | Salvar feedback (funciona digitando) |
+| `M` | Ligar / desligar o ditado |
+| `Ctrl+Z` | Desfazer o último traço |
+| `P` `A` `R` `E` | Caneta, seta, retângulo, elipse |
+| `Esc` | Fechar janela / ampliação |
+
+---
+
+## Microfone
+
+O botão do microfone usa o **ditado do navegador** (Web Speech API), em português do Brasil. No PC:
+
+- use Chrome ou Edge, em `http://127.0.0.1:4317`;
+- permita o microfone quando o navegador perguntar;
+- o reconhecimento de fala do Chrome usa a internet.
+
+O texto é escrito na caixa conforme você fala. Se o ditado do navegador não estiver disponível, use o ditado do Windows: clique na caixa e aperte `Win + H`.
+
+No celular/tablet em rede local (HTTP), use o microfone do teclado; o app mostra o aviso no painel.
+
+> O vídeo e os frames ficam no seu computador/aparelho. Só o áudio do ditado é enviado ao serviço de fala do navegador.
+
+---
+
+## A imagem para a IA
+
+Cada exportação gera **um PNG** em `exports/`, com o nome do vídeo e a data/hora:
+
+```
+exports/meu-video-feedback-20261126-1329.png
+```
+
+A imagem contém, em uma folha única:
+
+- o nome do vídeo, a duração e a data;
+- cada ponto com **timecode**, **intenção** (Ajustar/Manter), o **frame com as suas marcações** e a **imagem de referência**;
+- o texto que você escreveu ou ditou;
+- um rodapé com as regras para a IA;
+- o **prompt completo nos metadados (comentário) do PNG**, no campo `Prompt`.
+
+No app, a janela de exportação mostra a prévia e permite **Baixar PNG**, **Copiar prompt** e **Abrir pasta** (no PC).
+
+![Janela de exportação com a imagem única](preview-export.png)
+
+![Exemplo de imagem única gerada pelo Nex-Frame](preview-sheet.png)
+
+**Como usar com a IA:** anexe o vídeo original e esta imagem na conversa. Se quiser reforçar, clique em **Copiar prompt** e cole junto. O prompt pede para alterar só os pontos indicados, preservar o resto e entregar o vídeo completo sem as marcações.
+
+Se o modelo não ler os metadados da imagem, o conteúdo continua visível na própria folha (timecode, texto, referência e as regras no rodapé).
+
+### Pacote completo (opcional)
+
+No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma pasta em `exports/` com `feedback.json`, `feedback.md`, `PROMPT-PARA-IA.md`, os frames individuais e as referências. Serve para quem quiser os arquivos separados ou for integrar com outra ferramenta. Para o dia a dia, basta o PNG.
+
+---
+
+## Onde ficam as coisas
+
+- **Vídeos**: você escolhe o arquivo; o Nex-Frame usa uma cópia temporária na memória do navegador. Nada é enviado a um servidor externo.
+- **Projeto e feedbacks salvos**: ficam no armazenamento local do navegador (IndexedDB), vinculados ao nome e ao tamanho do vídeo. Ao abrir o mesmo vídeo de novo, o Nex-Frame retoma os feedbacks.
+- **Exportações**: `framefix/exports/`. Os PNGs e, se você pedir, as pastas do pacote completo. Você pode apagar arquivos antigos sem afetar o projeto salvo.
+- **Backup**: copie a pasta `exports` ou os PNGs. O armazenamento do navegador pode ser limpo ao apagar dados do site.
+
+---
+
+## Limites e cuidados
+
+- O Nex-Frame **não edita o vídeo**. Ele organiza o feedback; a correção é feita pela IA que receber o vídeo e a imagem.
+- O PC precisa estar ligado e com o servidor aberto para o celular/tablet acessar.
+- A rede local fica acessível a quem estiver nela. Use em rede confiável. Em rede pública, feche o servidor ou use `HOST=127.0.0.1`.
+- Vídeos muito longos (> 1 h) funcionam, mas o navegador carrega o arquivo inteiro na memória.
+- Codecs fora do padrão (HEVC/H.265 em alguns casos, ProRes) podem não abrir no Chrome. Converta para MP4/H.264.
+- No celular em HTTP, o microfone do app não abre; use o microfone do teclado.
+- A pasta `exports` fica dentro da pasta `framefix`. Não mova o `Nex-Frame.cmd` para longe dela sem mover a pasta toda.
+
+---
+
+## Estrutura do projeto
+
+```
+framefix/
+├── Nex-Frame.cmd          ← abra este
+├── server.mjs            ← servidor local (sem dependências)
+├── public/
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js
+│   ├── manifest.webmanifest
+│   ├── logo.png
+│   ├── icon-64.png
+│   ├── icon-192.png
+│   └── icon-512.png
+├── exports/              ← PNGs e pacotes gerados
+├── preview.png
+├── preview-editor.png
+├── preview-export.png
+├── preview-sheet.png
+└── README.md
+```
+
+Para testar sem abrir o navegador:
+
+```
+node server.mjs --no-open
+```
+
+Para usar outra porta:
+
+```
+set PORT=5000
+node server.mjs
+```
+
+Para esconder o app da rede e deixar só neste PC:
+
+```
+set HOST=127.0.0.1
+node server.mjs
+```
+
+---
+
+## Problemas comuns
+
+**A janela abre e fecha / “Node.js nao encontrado”.**
+Instale o Node em https://nodejs.org e rode o `Nex-Frame.cmd` de novo.
+
+**O navegador não abre sozinho.**
+Use o endereço impresso na janela (`http://127.0.0.1:4317`). Se a porta estiver ocupada, o app escolhe a próxima.
+
+**O celular não abre o endereço.**
+Confirme que está na mesma Wi-Fi, que o servidor está aberto e que o Node.js foi permitido no firewall do Windows. O endereço pode mudar quando o PC troca de rede; veja na janela preta ou no botão **No celular**.
+
+**O microfone não dita no PC.**
+Verifique a permissão no cadeado da barra de endereço, use Chrome/Edge e confira a internet. O `Win + H` resolve no Windows.
+
+**O microfone não dita no celular.**
+Pela rede local em HTTP, use o microfone do teclado dentro da caixa de texto. O aviso aparece no painel.
+
+**O download não começa.**
+Use o link **Abrir a imagem em outra aba**, logo abaixo dos botões, ou abra o app em uma aba normal (não dentro de outra página).
+
+**O “Abrir pasta” não abre.**
+No PC, o servidor precisa estar rodando pela janela do `Nex-Frame.cmd`. Se falhar, use o botão de copiar o caminho e cole no Explorador.
+
+**O vídeo não abre.**
+Converta para MP4 com H.264 e AAC:
+`ffmpeg -i entrada.mov -c:v libx264 -pix_fmt yuv420p -c:a aac saida.mp4`
+
+**O frame capturado saiu preto.**
+O vídeo ainda estava carregando aquele ponto. Pause, espere o frame aparecer e capture de novo.
+
+**Perdi os feedbacks.**
+Eles ficam no armazenamento do navegador daquele aparelho. Limpar os dados do site ou usar outra janela anônima apaga o projeto. Exporte a imagem antes de limpar.
