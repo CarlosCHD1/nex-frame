@@ -10,16 +10,34 @@ O logotipo é o mesmo do Nexflow.
 
 ---
 
-## Como abrir no PC
+## Instalar no PC
 
-1. Tenha o **Node.js** instalado (versão 20 ou mais nova — testado com a 24).
-2. Dê **dois cliques em `Abrir Nex-Frame.cmd`** (na pasta acima) ou em `framefix\Nex-Frame.cmd`.
-3. O navegador abre em `http://127.0.0.1:4317`. A janela preta mostra também o endereço para celular/tablet.
-4. Para fechar o app, feche a janela preta (ou aperte `Ctrl+C` nela).
+### Instalador (recomendado)
 
-A janela preta é o servidor. Ela precisa ficar aberta enquanto você usa o Nex-Frame.
+1. Baixe `Nex-Frame-Setup.zip` na página de **Releases** deste repositório (ou use a pasta `dist\Nex-Frame-Setup`).
+2. Extraia e execute `Setup.exe`.
+3. Ele instala para o seu usuário, cria o atalho **Nex-Frame**, importa as exportações antigas e pode ser desinstalado pelo Windows.
+4. O app abre em `http://127.0.0.1:4317`.
+
+A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o atalho Nex-Frame; o servidor fica na bandeja do Windows.
+
+### Portátil
+
+Extraia o mesmo pacote e rode `payload\Nex-Frame.exe` (não instala nada). A instalação atual desta máquina está em `Nex-Frame-App\Nex-Frame.exe`.
+
+### Direto do código
+
+1. Tenha o **Node.js** instalado (versão 20 ou mais nova).
+2. Clone o repositório e rode `node server.mjs`.
+3. O navegador abre em `http://127.0.0.1:4317`.
 
 > Se você abrir o `public/index.html` direto no navegador, a interface funciona, mas a imagem é baixada pelo navegador (sem gravar em `exports` nem abrir a pasta).
+
+---
+
+## Atualizações
+
+Cada versão é publicada na página de **Releases** do GitHub. Baixe o novo `Nex-Frame-Setup.zip` e instale por cima: as exportações na pasta `exports` e o projeto salvo no navegador são preservados.
 
 ---
 
@@ -37,6 +55,8 @@ Cada aparelho abre o seu próprio vídeo; o projeto (feedbacks) fica salvo no na
 **Microfone no celular/tablet:** o ditado do app só abre o microfone em HTTPS ou em `localhost`. Pela rede local em HTTP, use o **microfone do teclado** (Gboard no Android, ditado do iOS) dentro da caixa de texto — o app mostra esse aviso. No PC, o botão do microfone do app funciona normalmente.
 
 > A rede local é aberta para quem estiver nela. Use em uma rede confiável (casa, escritório). O Nex-Frame não tem senha.
+
+**Android e Play Store:** hoje o celular/tablet usa o app pela rede, no navegador, e pode ser adicionado à tela de início. Não existe APK nem publicação na Play Store: isso exige um app Android separado (Android Studio/SDK), assinatura e conta de desenvolvedor no Google Play. O app nativo fica para uma próxima fase.
 
 ---
 
@@ -160,6 +180,8 @@ framefix/
 │   ├── icon-192.png
 │   └── icon-512.png
 ├── exports/              ← PNGs e pacotes gerados
+├── installer/            ← fontes do launcher e do setup (C#)
+├── dist/                 ← instalador e zip gerados (fora do git)
 ├── preview.png
 ├── preview-editor.png
 ├── preview-export.png
