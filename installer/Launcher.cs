@@ -13,6 +13,9 @@ static class Program
     static bool startedByUs;
     static NotifyIcon tray;
     static Mutex mutex;
+    static System.Windows.Forms.Timer watchdog;
+    static bool startingServer;
+    static bool startFailureShown;
     static readonly object logLock = new object();
 
     [STAThread]
@@ -37,7 +40,37 @@ static class Program
         CreateTray();
         int port = EnsureServer();
         if (port > 0) OpenBrowser(port);
+        StartWatchdog();
         Application.Run();
+    }
+
+    static void StartWatchdog()
+    {
+        watchdog = new System.Windows.Forms.Timer();
+        watchdog.Interval = 5000;
+        watchdog.Tick += delegate { EnsureRunningQuiet(); };
+        watchdog.Start();
+    }
+
+    static void EnsureRunningQuiet()
+    {
+        if (startingServer || startFailureShown) return;
+        if (FindPort() > 0) return;
+
+        startingServer = true;
+        try
+        {
+            StartServer();
+            for (int i = 0; i < 60; i++)
+            {
+                Thread.Sleep(250);
+                if (FindPort() > 0) return;
+            }
+        }
+        finally
+        {
+            startingServer = false;
+        }
     }
 
     static void CreateTray()
@@ -117,16 +150,21 @@ static class Program
             }
             catch { }
             startedByUs = true;
+            startFailureShown = false;
             Log("Servidor iniciado (" + node + ").");
         }
         catch (Exception ex)
         {
             Log("Falha ao iniciar: " + ex.Message);
-            MessageBox.Show(
-                "Não consegui encontrar o Node.js do Nex-Frame.\n\n" + ex.Message,
-                "Nex-Frame",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            if (!startFailureShown)
+            {
+                startFailureShown = true;
+                MessageBox.Show(
+                    "Não consegui encontrar o Node.js do Nex-Frame.\n\n" + ex.Message,
+                    "Nex-Frame",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
         }
     }
 
@@ -202,6 +240,12 @@ static class Program
 
     static void StopAndExit()
     {
+        if (watchdog != null)
+        {
+            watchdog.Stop();
+            watchdog.Dispose();
+            watchdog = null;
+        }
         StopServer();
         if (tray != null)
         {
