@@ -42,6 +42,8 @@
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5.2"/><circle cx="12" cy="7.9" r="1.05" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.2"/><path d="M15.5 8.5V6.2A2.2 2.2 0 0 0 13.3 4H6.2A2.2 2.2 0 0 0 4 6.2v7.1a2.2 2.2 0 0 0 2.2 2.2h2.3"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.6" width="10" height="18.8" rx="2.6"/><path d="M10.8 5.2h2.4"/><circle cx="12" cy="18.3" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2 13.7 9l5.8 1.7-5.8 1.7L12 18.2l-1.7-5.8L4.5 10.7 10.3 9Z"/><path d="M18.4 4.2v3.2M16.8 5.8h3.2"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9.4 17.6V6.2L19 4.2v11.4"/><circle cx="6.4" cy="17.9" r="2.6"/><circle cx="16" cy="15.9" r="2.6"/></symbol>
 </svg>
 
 <header class="topbar">
@@ -52,6 +54,12 @@
     <span class="brand-tag">Feedback visual para vídeos com IA</span>
   </a>
   <div class="topbar-actions">
+    <button class="btn btn-quiet" id="bridgeBtn" type="button" title="Conectar IA (Brief e MCP)">
+      <svg class="icon"><use href="#i-spark"/></svg><span>IA</span>
+    </button>
+    <button class="btn btn-quiet" id="audioBtn" type="button" title="Trilha e som">
+      <svg class="icon"><use href="#i-music"/></svg><span>Som</span>
+    </button>
     <button class="btn btn-quiet" id="openVideoBtn" type="button" title="Abrir vídeo">
       <svg class="icon"><use href="#i-folder"/></svg><span>Abrir vídeo</span>
     </button>
@@ -70,6 +78,7 @@
     <div class="player-wrap" id="playerWrap">
       <div class="player" id="player">
         <video id="video" playsinline preload="metadata"></video>
+        <audio id="musicAudio" preload="auto" hidden></audio>
 
         <div class="player-file" id="playerFile" hidden>
           <svg class="icon"><use href="#i-film"/></svg>
@@ -90,6 +99,7 @@
             <svg class="icon" viewBox="0 0 24 24"><use href="#i-play"/></svg>
           </button>
           <div class="seek-wrap">
+            <div class="audio-bands" id="audioBands"></div>
             <div class="markers" id="markers"></div>
             <input class="seek" id="seek" type="range" min="0" max="0" step="0.001" value="0" aria-label="Progresso do vídeo">
           </div>
@@ -302,6 +312,94 @@
     <p class="device-note">No celular, o ditado do app não funciona em HTTP. Use o microfone do teclado (Gboard/Siri) no campo de texto. No PC, abra <b>http://127.0.0.1:4317</b> para o microfone do app funcionar.</p>
     <div class="modal-actions">
       <button class="btn btn-quiet" id="closeDeviceBtn" type="button">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="bridgeModal" hidden>
+  <div class="modal-card modal-card--bridge" role="dialog" aria-modal="true" aria-labelledby="bridgeTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
+    <h3 id="bridgeTitle">Conectar IA</h3>
+    <p class="modal-sub">Publique um <b>Brief</b> único com o vídeo, os pontos, as referências e a trilha. A IA lê pelo MCP; o SHA-256 do vídeo garante que é o arquivo certo.</p>
+
+    <div class="bridge-status" id="bridgeStatus">Nenhum Brief publicado ainda.</div>
+    <p class="bridge-progress" id="bridgeProgress" hidden></p>
+
+    <div class="bridge-actions">
+      <button class="btn btn-primary" id="publishBtn" type="button" disabled>
+        <svg class="icon"><use href="#i-spark"/></svg> Publicar para IA
+      </button>
+      <button class="btn btn-outline" id="copyMcpBtn" type="button">
+        <svg class="icon"><use href="#i-copy"/></svg> Copiar conexão MCP
+      </button>
+      <button class="btn btn-quiet" id="copyBriefPathBtn" type="button" disabled>Copiar caminho do Brief</button>
+    </div>
+
+    <details class="bridge-config">
+      <summary>Configuração para Claude Desktop / Antigravity</summary>
+      <pre id="bridgeConfig">Carregando…</pre>
+    </details>
+
+    <div class="bridge-ref">
+      <div class="bridge-ref-text">
+        <strong>Referência em vídeo <span>(opcional)</span></strong>
+        <small>Um exemplo do efeito que você quer, para a IA ou o modelo de vídeo usar.</small>
+      </div>
+      <button class="btn btn-outline btn-sm" id="refVideoBtn" type="button">Escolher</button>
+      <span class="bridge-ref-name" id="refVideoName">nenhum vídeo</span>
+      <input type="file" id="refVideoInput" accept="video/*" hidden>
+    </div>
+
+    <p class="bridge-note">Nesta primeira fase a conexão é local: Claude Desktop, Claude Code e Antigravity leem o Brief pelo MCP. O ChatGPT exige HTTPS/OAuth e entra na fase de nuvem.</p>
+
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="closeBridgeBtn" type="button">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="audioModal" hidden>
+  <div class="modal-card modal-card--audio" role="dialog" aria-modal="true" aria-labelledby="audioTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-music"/></svg></span>
+    <h3 id="audioTitle">Trilha e som</h3>
+    <p class="modal-sub">Marque o início e o fim no vídeo. A música toca só nesse trecho e entra no Brief com o tempo exato.</p>
+
+    <div class="audio-track">
+      <button class="btn btn-outline" id="musicPickBtn" type="button">
+        <svg class="icon"><use href="#i-upload"/></svg> Escolher música
+      </button>
+      <span id="musicName">nenhuma faixa</span>
+      <input type="file" id="musicInput" accept="audio/*" hidden>
+    </div>
+
+    <div class="audio-times">
+      <div class="audio-time">
+        <span>Início</span>
+        <strong id="audioStartLabel">00:00</strong>
+        <button class="link-btn" id="markStartBtn" type="button">Usar o tempo atual</button>
+      </div>
+      <div class="audio-time">
+        <span>Fim</span>
+        <strong id="audioEndLabel">00:00</strong>
+        <button class="link-btn" id="markEndBtn" type="button">Usar o tempo atual</button>
+      </div>
+    </div>
+
+    <div class="audio-sliders">
+      <label>Volume <input id="audioVolume" type="range" min="0" max="100" step="1" value="70"></label>
+      <label>Fade in <input id="audioFadeIn" type="number" min="0" max="10" step="0.1" value="0.3"></label>
+      <label>Fade out <input id="audioFadeOut" type="number" min="0" max="10" step="0.1" value="0.5"></label>
+    </div>
+
+    <button class="btn btn-primary btn-block" id="addAudioBtn" type="button">
+      <svg class="icon"><use href="#i-check"/></svg> Adicionar trecho
+    </button>
+
+    <div class="audio-ranges" id="audioRanges"></div>
+    <p class="audio-hint" id="audioHint">Escolha uma música e marque o início e o fim.</p>
+
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="closeAudioBtn" type="button">Fechar</button>
     </div>
   </div>
 </div>

@@ -79,6 +79,53 @@ Clicar em um cartão abre o frame ampliado. Os botões do cartão levam ao tempo
 
 ---
 
+## IA, Brief e trilha
+
+### Publicar para IA
+
+1. Abra o vídeo, marque os pontos e, se quiser, adicione a trilha.
+2. Clique em **IA** → **Publicar para IA**.
+3. O Nex-Frame grava um **Brief** único em `bridge/<projeto>/brief.json`: vídeo (com SHA-256), timecodes, observações, frames anotados, referências, trilha e prompt.
+4. O SHA-256 identifica o vídeo exato. A IA nunca precisa adivinhar qual arquivo é.
+
+O Brief é a folha da IA; o PNG continua sendo a folha para humano.
+
+### Conectar Claude / Antigravity (MCP)
+
+1. Clique em **IA** → **Publicar para IA**.
+2. Clique em **Copiar conexão MCP**.
+3. Cole nas configurações de MCP do **Claude Desktop**, **Claude Code** ou **Antigravity** e reinicie o cliente.
+
+O Nex-Frame copia a configuração pronta, com o caminho do Node e do `mcp-server.mjs`. O servidor MCP é local (stdio): não abre porta, não passa pela internet e só lê os projetos publicados em `bridge/`.
+
+Ferramentas expostas:
+
+- `nexframe_list_projects` — lista os projetos publicados.
+- `nexframe_get_brief` — lê o Brief completo.
+- `nexframe_get_frame` — devolve a imagem anotada de um ponto.
+- `nexframe_get_video` — caminho, URL e SHA-256 do vídeo.
+- `nexframe_save_edit_plan` — salva o plano de edição (EDL/JSON) da IA.
+- `nexframe_render_audio` — renderiza a trilha sobre o vídeo e devolve o MP4.
+
+**O que a IA consegue fazer sozinha:** ler o Brief, ver os frames, propor o plano e salvar. O Nex-Frame renderiza a trilha (e o plano fica pronto para o editor/modelo). Edições visuais generativas precisam de um modelo de vídeo (Veo, Runway, Kling) ou de um editor; o Brief é o handoff.
+
+### ChatGPT / nuvem
+
+O ChatGPT só aceita conector remoto por HTTPS com OAuth. Isso exige um gateway na nuvem, contas e túnel; é a **fase 2** (Nex-Frame Cloud). Nesta primeira fase, a conexão é local, para Claude e Antigravity.
+
+### Trilha (som)
+
+1. Clique em **Som**.
+2. Escolha a música.
+3. No frame desejado, **Usar o tempo atual** no início; depois marque o fim.
+4. Ajuste volume, fade in e fade out e clique em **Adicionar trecho**.
+5. A faixa aparece na timeline e toca junto com o vídeo no trecho marcado.
+6. O trecho entra no Brief e no prompt do PNG; a IA vê o tempo exato.
+
+É possível marcar vários trechos. A música fica no navegador/projeto; o arquivo é enviado ao servidor quando você publica.
+
+---
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -170,6 +217,9 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 framefix/
 ├── Nex-Frame.cmd          ← abra este
 ├── server.mjs            ← servidor local (sem dependências)
+├── bridge-core.mjs       ← Brief, MCP e render
+├── mcp-server.mjs        ← MCP stdio (Claude/Antigravity)
+├── bridge/               ← projetos publicados (fora do git)
 ├── public/
 │   ├── index.html
 │   ├── styles.css

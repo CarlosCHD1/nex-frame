@@ -166,6 +166,38 @@
     deviceList: $('#deviceList'),
     closeDeviceBtn: $('#closeDeviceBtn'),
 
+    bridgeBtn: $('#bridgeBtn'),
+    bridgeModal: $('#bridgeModal'),
+    bridgeStatus: $('#bridgeStatus'),
+    bridgeProgress: $('#bridgeProgress'),
+    bridgeConfig: $('#bridgeConfig'),
+    publishBtn: $('#publishBtn'),
+    copyMcpBtn: $('#copyMcpBtn'),
+    copyBriefPathBtn: $('#copyBriefPathBtn'),
+    closeBridgeBtn: $('#closeBridgeBtn'),
+    refVideoBtn: $('#refVideoBtn'),
+    refVideoInput: $('#refVideoInput'),
+    refVideoName: $('#refVideoName'),
+
+    audioBtn: $('#audioBtn'),
+    audioModal: $('#audioModal'),
+    audioBands: $('#audioBands'),
+    musicAudio: $('#musicAudio'),
+    musicPickBtn: $('#musicPickBtn'),
+    musicInput: $('#musicInput'),
+    musicName: $('#musicName'),
+    audioStartLabel: $('#audioStartLabel'),
+    audioEndLabel: $('#audioEndLabel'),
+    markStartBtn: $('#markStartBtn'),
+    markEndBtn: $('#markEndBtn'),
+    audioVolume: $('#audioVolume'),
+    audioFadeIn: $('#audioFadeIn'),
+    audioFadeOut: $('#audioFadeOut'),
+    addAudioBtn: $('#addAudioBtn'),
+    audioRangesList: $('#audioRanges'),
+    audioHint: $('#audioHint'),
+    closeAudioBtn: $('#closeAudioBtn'),
+
     dictationHint: $('#dictationHint'),
 
     confirmModal: $('#confirmModal'),
@@ -200,6 +232,15 @@
     lastExport: null,
     lan: [],
     mic: { recognition: null, listening: false },
+    videoFile: null,
+    videoHash: '',
+    audioRanges: [],
+    audioTrack: null,
+    audioDraft: { start: 0, end: 0 },
+    refVideoFile: null,
+    published: null,
+    mcpInfo: null,
+    publishing: false,
   };
 
   /* ---------------------------------------------------------
@@ -324,6 +365,7 @@
         key: state.projectKey,
         video: state.file,
         feedbacks: state.feedbacks,
+        audioRanges: state.audioRanges,
         updatedAt: new Date().toISOString(),
       });
       if (seq === persistSeq) setSaveStatus(state.feedbacks.length ? 'salvo' : 'novo projeto');
@@ -340,14 +382,20 @@
     if (!state.projectKey) return;
     try {
       const project = await DB.get(state.projectKey);
-      if (!project || !Array.isArray(project.feedbacks) || !project.feedbacks.length) {
+      const savedAudio = Array.isArray(project?.audioRanges) ? project.audioRanges : [];
+      if ((!project || !Array.isArray(project.feedbacks) || !project.feedbacks.length) && !savedAudio.length) {
         setSaveStatus('novo projeto');
         return;
       }
-      state.feedbacks = project.feedbacks;
+      state.feedbacks = Array.isArray(project.feedbacks) ? project.feedbacks : [];
+      state.audioRanges = savedAudio;
       renderList();
+      renderAudioBands();
       setSaveStatus('salvo');
-      toast(`Projeto retomado com ${state.feedbacks.length} feedback(s).`, { icon: 'i-undo' });
+      const parts = [];
+      if (state.feedbacks.length) parts.push(`${state.feedbacks.length} feedback(s)`);
+      if (state.audioRanges.length) parts.push(`${state.audioRanges.length} trecho(s) de trilha`);
+      if (parts.length) toast(`Projeto retomado com ${parts.join(' e ')}.`, { icon: 'i-undo' });
     } catch (error) {
       console.warn(error);
       setSaveStatus('sem salvar local', false);
@@ -425,7 +473,19 @@
 
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = URL.createObjectURL(file);
-    state.file = { name, size: file.size, type: file.type || '' };
+    state.file = { name, size: file.size, type: file.type || '', lastModified: file.lastModified || 0 };
+    state.videoFile = file;
+    state.videoHash = '';
+    state.published = null;
+    state.audioRanges = [];
+    state.audioTrack = null;
+    state.audioDraft = { start: 0, end: 0 };
+    state.refVideoFile = null;
+    if (els.musicAudio) {
+      els.musicAudio.pause();
+      els.musicAudio.removeAttribute('src');
+      delete els.musicAudio.dataset.rangeId;
+    }
     state.feedbacks = [];
     state.projectKey = `${name}::${file.size}`;
     state.duration = 0;
@@ -480,6 +540,7 @@
     layoutPlayer();
     syncSeek();
     renderMarkers();
+    renderAudioBands();
   }
 
   /* ---------------------------------------------------------
@@ -1880,6 +1941,19 @@
       const text = point.text ? point.text.replace(/\n+/g, ' ') : '(sem texto — siga as marcações no frame)';
       lines.push(`${point.number}. ${point.timecode} — ${label}: ${text}`);
     });
+    if (Array.isArray(meta.audio) && meta.audio.length) {
+      lines.push('', 'Trilha:');
+      meta.audio.forEach((range) => {
+        const volume = Math.round((Number(range.volume) || 0) * 100);
+        const fades = [];
+        if (Number(range.fadeIn) > 0) fades.push(`fade in ${range.fadeIn}s`);
+        if (Number(range.fadeOut) > 0) fades.push(`fade out ${range.fadeOut}s`);
+        lines.push(
+          `- ${fmt(range.start)} a ${fmt(range.end)} — ${range.name} (volume ${volume}%${fades.length ? ', ' + fades.join(', ') : ''})`,
+        );
+      });
+      lines.push('Aplique a trilha apenas nesses intervalos, misturada ao áudio original.');
+    }
     lines.push('');
     lines.push('A imagem traz tudo em um único arquivo; não é necessário pedir os frames separados.');
     return lines.join('\n');
@@ -1980,6 +2054,14 @@
         width: state.width,
         height: state.height,
         exportedAt: new Date().toISOString(),
+        audio: state.audioRanges.map((range) => ({
+          name: range.name,
+          start: range.start,
+          end: range.end,
+          volume: range.volume,
+          fadeIn: range.fadeIn,
+          fadeOut: range.fadeOut,
+        })),
       };
       const points = state.feedbacks
         .slice()
@@ -2222,6 +2304,472 @@
     els.closeDeviceBtn.focus();
   }
 
+  /* ---------------------------------------------------------
+     Trilha (som)
+     --------------------------------------------------------- */
+
+  function readFileDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function activeAudioRange(time) {
+    return state.audioRanges.find((range) => time >= range.start && time < range.end) || null;
+  }
+
+  function audioGain(range, time) {
+    const position = Math.max(0, time - range.start);
+    const remaining = Math.max(0, range.end - time);
+    let gain = 1;
+    if (range.fadeIn > 0) gain = Math.min(gain, position / range.fadeIn);
+    if (range.fadeOut > 0) gain = Math.min(gain, remaining / range.fadeOut);
+    return clamp(gain, 0, 1);
+  }
+
+  function syncAudio(force = false) {
+    const audio = els.musicAudio;
+    if (!audio) return;
+    const range = activeAudioRange(els.video.currentTime || 0);
+    if (!range) {
+      if (!audio.paused) audio.pause();
+      return;
+    }
+
+    if (audio.dataset.rangeId !== range.id) {
+      audio.dataset.rangeId = range.id;
+      audio.src = range.data;
+      audio.load();
+      try {
+        audio.currentTime = Math.max(0, (els.video.currentTime || 0) - range.start);
+      } catch {
+        /* o próximo timeupdate sincroniza */
+      }
+    } else {
+      const offset = Math.max(0, (els.video.currentTime || 0) - range.start);
+      if (force || Math.abs(audio.currentTime - offset) > 0.45) {
+        try {
+          audio.currentTime = offset;
+        } catch {
+          /* ignora */
+        }
+      }
+    }
+
+    audio.volume = clamp((Number(range.volume) || 0) * audioGain(range, els.video.currentTime || 0), 0, 1);
+    audio.muted = els.video.muted;
+    if (els.video.paused) {
+      if (!audio.paused) audio.pause();
+    } else if (audio.paused) {
+      const attempt = audio.play();
+      if (attempt && attempt.catch) attempt.catch(() => {});
+    }
+  }
+
+  function renderAudioBands() {
+    if (!els.audioBands) return;
+    els.audioBands.innerHTML = '';
+    const duration = state.duration || 0;
+    if (!duration) return;
+    state.audioRanges.forEach((range) => {
+      const band = document.createElement('div');
+      band.className = 'audio-band';
+      band.style.left = `${clamp((range.start / duration) * 100, 0, 100)}%`;
+      band.style.width = `${clamp(((range.end - range.start) / duration) * 100, 0, 100)}%`;
+      band.title = `${range.name} · ${fmt(range.start)}–${fmt(range.end)}`;
+      els.audioBands.append(band);
+    });
+  }
+
+  function renderAudioRangesList() {
+    if (!els.audioRangesList) return;
+    els.audioRangesList.innerHTML = '';
+    if (!state.audioRanges.length) {
+      const empty = document.createElement('p');
+      empty.className = 'audio-hint';
+      empty.textContent = 'Nenhum trecho marcado ainda.';
+      els.audioRangesList.append(empty);
+      return;
+    }
+    state.audioRanges.forEach((range) => {
+      const row = document.createElement('div');
+      row.className = 'audio-range';
+      const time = document.createElement('b');
+      time.textContent = `${fmt(range.start)}–${fmt(range.end)}`;
+      const name = document.createElement('span');
+      name.textContent = range.name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.title = 'Remover trecho';
+      remove.setAttribute('aria-label', 'Remover trecho');
+      remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+      remove.addEventListener('click', () => removeAudioRange(range.id));
+      row.append(time, name, remove);
+      els.audioRangesList.append(row);
+    });
+  }
+
+  function updateAudioDraftLabels() {
+    els.audioStartLabel.textContent = fmt(state.audioDraft.start);
+    els.audioEndLabel.textContent = fmt(state.audioDraft.end);
+  }
+
+  function openAudioModal() {
+    if (!state.file) {
+      toast('Abra um vídeo para marcar a trilha.', { kind: 'warn', icon: 'i-music' });
+      return;
+    }
+    const start = clamp(els.video.currentTime || 0, 0, state.duration || 0);
+    state.audioDraft.start = start;
+    state.audioDraft.end = clamp(start + 8, 0, state.duration || start + 8);
+    updateAudioDraftLabels();
+    els.musicName.textContent = state.audioTrack ? state.audioTrack.name : 'nenhuma faixa';
+    renderAudioRangesList();
+    els.audioHint.textContent = state.audioRanges.length
+      ? `${state.audioRanges.length} trecho(s) marcado(s). A música toca no player e entra no Brief.`
+      : 'Escolha uma música, marque o início e o fim, e adicione o trecho.';
+    els.audioModal.hidden = false;
+    els.closeAudioBtn.focus();
+  }
+
+  function markAudioStart() {
+    state.audioDraft.start = clamp(els.video.currentTime || 0, 0, state.duration || 0);
+    if (state.audioDraft.end <= state.audioDraft.start) {
+      state.audioDraft.end = clamp(state.audioDraft.start + 8, 0, state.duration || state.audioDraft.start + 8);
+    }
+    updateAudioDraftLabels();
+  }
+
+  function markAudioEnd() {
+    state.audioDraft.end = clamp(els.video.currentTime || 0, 0, state.duration || 0);
+    if (state.audioDraft.end <= state.audioDraft.start) {
+      toast('Marque o fim depois do início.', { kind: 'warn', icon: 'i-info' });
+    }
+    updateAudioDraftLabels();
+  }
+
+  async function chooseMusic(file) {
+    if (!file) return;
+    if (!(file.type || '').startsWith('audio/')) {
+      toast('Escolha um arquivo de áudio (MP3, WAV, M4A…).', { kind: 'warn', icon: 'i-music' });
+      return;
+    }
+    try {
+      const data = await readFileDataUrl(file);
+      state.audioTrack = { name: file.name, type: file.type || 'audio/mpeg', data };
+      els.musicName.textContent = file.name;
+      toast(`Música "${file.name}" carregada.`, { icon: 'i-music' });
+    } catch (error) {
+      toast(`Não consegui ler a música: ${error.message}`, { kind: 'error', icon: 'i-x' });
+    }
+  }
+
+  function addAudioRange() {
+    if (!state.audioTrack) {
+      toast('Escolha uma música primeiro.', { kind: 'warn', icon: 'i-music' });
+      return;
+    }
+    if (!state.duration) {
+      toast('Espere o vídeo carregar para marcar o tempo.', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    const start = clamp(Number(state.audioDraft.start) || 0, 0, state.duration);
+    const end = clamp(Number(state.audioDraft.end) || 0, 0, state.duration);
+    if (end - start < 1) {
+      toast('O trecho precisa ter pelo menos 1 segundo. Marque o início e o fim.', { kind: 'warn', icon: 'i-info' });
+      return;
+    }
+    const range = {
+      id: uid(),
+      name: state.audioTrack.name,
+      type: state.audioTrack.type,
+      data: state.audioTrack.data,
+      start: Math.round(start * 1000) / 1000,
+      end: Math.round(end * 1000) / 1000,
+      volume: clamp(Number(els.audioVolume.value) / 100, 0, 1),
+      fadeIn: Math.max(0, Number(els.audioFadeIn.value) || 0),
+      fadeOut: Math.max(0, Number(els.audioFadeOut.value) || 0),
+    };
+    state.audioRanges.push(range);
+    state.audioRanges.sort((a, b) => a.start - b.start);
+    renderAudioRangesList();
+    renderAudioBands();
+    syncAudio(true);
+    persist();
+    toast(`Trecho ${fmt(range.start)}–${fmt(range.end)} adicionado.`, { icon: 'i-music' });
+
+    state.audioDraft.start = range.end;
+    state.audioDraft.end = clamp(range.end + 8, 0, state.duration);
+    updateAudioDraftLabels();
+    els.audioHint.textContent = `${state.audioRanges.length} trecho(s) marcado(s). A música toca no player e entra no Brief.`;
+  }
+
+  function removeAudioRange(id) {
+    state.audioRanges = state.audioRanges.filter((range) => range.id !== id);
+    const audio = els.musicAudio;
+    if (audio && audio.dataset.rangeId === id) {
+      audio.pause();
+      audio.removeAttribute('src');
+      delete audio.dataset.rangeId;
+    }
+    renderAudioRangesList();
+    renderAudioBands();
+    syncAudio(true);
+    persist();
+    toast('Trecho de trilha removido.', { icon: 'i-trash' });
+  }
+
+  /* ---------------------------------------------------------
+     Bridge (Brief + MCP)
+     --------------------------------------------------------- */
+
+  function projectIdForState() {
+    if (!state.file) return '';
+    const base = slug(String(state.file.name || 'video').replace(/\.[^.]+$/, ''));
+    const seed = `${state.file.name}|${state.file.size}|${state.file.lastModified || 0}`;
+    let hash = 2166136261;
+    for (let index = 0; index < seed.length; index += 1) {
+      hash ^= seed.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${base}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  }
+
+  function buildPointPayload() {
+    return state.feedbacks
+      .slice()
+      .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
+      .map((feedback) => ({
+        id: feedback.id,
+        time: feedback.time,
+        intent: feedback.sentiment === 'keep' ? 'keep' : 'fix',
+        note: feedback.text || '',
+        annotated: feedback.annotated || feedback.frame || '',
+        refs: feedback.refs || [],
+        strokes: feedback.strokes || [],
+        createdAt: feedback.createdAt ? new Date(feedback.createdAt).toISOString() : null,
+      }));
+  }
+
+  function buildAudioPayload() {
+    return state.audioRanges.map((range) => ({
+      id: range.id,
+      name: range.name,
+      start: range.start,
+      end: range.end,
+      volume: range.volume,
+      fadeIn: range.fadeIn,
+      fadeOut: range.fadeOut,
+      data: range.data,
+    }));
+  }
+
+  function buildBridgePrompt() {
+    const audio = state.audioRanges.map((range) => ({
+      name: range.name,
+      start: range.start,
+      end: range.end,
+      volume: range.volume,
+      fadeIn: range.fadeIn,
+      fadeOut: range.fadeOut,
+    }));
+    const meta = {
+      video: state.file || { name: 'video' },
+      duration: fmt(state.duration),
+      width: state.width,
+      height: state.height,
+      audio,
+    };
+    const points = state.feedbacks
+      .slice()
+      .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
+      .map((feedback, index) => ({
+        number: index + 1,
+        time: feedback.time,
+        timecode: fmt(feedback.time),
+        intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
+        text: feedback.text || '',
+      }));
+    return buildSheetPrompt(points, meta);
+  }
+
+  function updateBridgeStatus() {
+    if (!els.bridgeStatus) return;
+    const projectId = state.published?.projectId || (state.file ? projectIdForState() : '');
+    if (!state.file) {
+      els.bridgeStatus.textContent = 'Abra um vídeo para montar o Brief.';
+    } else if (!state.videoFile) {
+      els.bridgeStatus.textContent = `Projeto ${projectId}. O navegador não guarda o arquivo do vídeo depois de recarregar; abra o vídeo de novo para publicar.`;
+    } else if (state.published) {
+      const hash = String(state.published.video?.sha256 || state.videoHash || '').slice(0, 12);
+      els.bridgeStatus.textContent = `Brief publicado: ${state.published.projectId} · ${state.published.points?.length || 0} ponto(s) · ${state.published.audio?.length || 0} trecho(s) · vídeo ${hash || 'sem hash'} · ${fmtDate(state.published.updatedAt || new Date().toISOString())}`;
+    } else {
+      els.bridgeStatus.textContent = `Projeto ${projectId} · ${state.feedbacks.length} ponto(s) · ${state.audioRanges.length} trecho(s). Ainda não publicado.`;
+    }
+    const hasContent = state.feedbacks.length > 0 || state.audioRanges.length > 0;
+    els.publishBtn.disabled = state.publishing || !state.videoFile || !hasContent;
+    els.copyBriefPathBtn.disabled = state.publishing || !state.published?.dir;
+    els.copyMcpBtn.disabled = state.publishing || !state.mcpInfo;
+  }
+
+  async function loadMcpInfo() {
+    try {
+      const response = await fetch('/api/mcp-info');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      state.mcpInfo = data;
+      els.bridgeConfig.textContent = JSON.stringify(data.config, null, 2);
+    } catch (error) {
+      state.mcpInfo = null;
+      els.bridgeConfig.textContent = 'Servidor local indisponível. Abra o app pelo endereço do PC para copiar a conexão.';
+    }
+    updateBridgeStatus();
+  }
+
+  async function openBridgeModal() {
+    els.bridgeModal.hidden = false;
+    updateBridgeStatus();
+    if (!state.mcpInfo) await loadMcpInfo();
+    if (state.file) {
+      const projectId = state.published?.projectId || projectIdForState();
+      try {
+        const response = await fetch(`/api/brief?project=${encodeURIComponent(projectId)}`);
+        if (response.ok) {
+          const data = await response.json();
+          state.published = { ...data.brief, dir: data.dir };
+          state.videoHash = data.brief?.video?.sha256 || state.videoHash;
+        }
+      } catch {
+        /* sem brief publicado ainda */
+      }
+    }
+    updateBridgeStatus();
+    els.closeBridgeBtn.focus();
+  }
+
+  function uploadFile(url, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'arquivo'));
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+      };
+      xhr.onload = () => {
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          /* resposta sem JSON */
+        }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || `HTTP ${xhr.status}`));
+      };
+      xhr.onerror = () => reject(new Error('Falha de rede ao enviar o arquivo.'));
+      xhr.send(file);
+    });
+  }
+
+  async function publishForAI() {
+    if (state.publishing) return;
+    if (!state.videoFile) {
+      toast('Abra o vídeo de novo: o navegador não mantém o arquivo depois de recarregar.', { kind: 'warn', icon: 'i-info', duration: 7000 });
+      return;
+    }
+    if (!state.feedbacks.length && !state.audioRanges.length) {
+      toast('Salve pelo menos um feedback ou adicione um trecho de trilha.', { kind: 'warn', icon: 'i-info' });
+      return;
+    }
+
+    const localProjectId = projectIdForState();
+    state.publishing = true;
+    updateBridgeStatus();
+    els.bridgeProgress.hidden = false;
+    els.bridgeProgress.textContent = 'Montando o Brief…';
+
+    try {
+      const payload = {
+        projectId: localProjectId,
+        video: {
+          name: state.file.name,
+          size: state.file.size,
+          mime: state.file.type || 'video/mp4',
+          duration: state.duration,
+          width: state.width,
+          height: state.height,
+        },
+        points: buildPointPayload(),
+        audio: buildAudioPayload(),
+        prompt: buildBridgePrompt(),
+        references: [],
+      };
+
+      const response = await fetch('/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const publishResult = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(publishResult.error || `HTTP ${response.status}`);
+      const projectId = publishResult.projectId || localProjectId;
+
+      els.bridgeProgress.textContent = 'Enviando o vídeo…';
+      const videoResult = await uploadFile(
+        `/api/publish-video?project=${encodeURIComponent(projectId)}`,
+        state.videoFile,
+        (ratio) => {
+          els.bridgeProgress.textContent = `Enviando o vídeo… ${Math.round(ratio * 100)}%`;
+        },
+      );
+      state.videoHash = videoResult.sha256 || '';
+
+      if (state.refVideoFile) {
+        els.bridgeProgress.textContent = 'Enviando a referência em vídeo…';
+        await uploadFile(
+          `/api/publish-reference?project=${encodeURIComponent(projectId)}`,
+          state.refVideoFile,
+          (ratio) => {
+            els.bridgeProgress.textContent = `Enviando a referência… ${Math.round(ratio * 100)}%`;
+          },
+        );
+      }
+
+      const briefResponse = await fetch(`/api/brief?project=${encodeURIComponent(projectId)}`);
+      const briefData = await briefResponse.json().catch(() => ({}));
+      state.published = briefData.brief
+        ? { ...briefData.brief, dir: briefData.dir || publishResult.dir }
+        : { ...publishResult.brief, dir: publishResult.dir };
+
+      els.bridgeProgress.textContent = 'Brief publicado. A IA já pode ler.';
+      toast('Brief publicado. Copie a conexão MCP e abra no Claude/Antigravity.', {
+        icon: 'i-spark',
+        duration: 8000,
+      });
+    } catch (error) {
+      console.error(error);
+      els.bridgeProgress.textContent = '';
+      toast(`Não consegui publicar: ${error.message}`, { kind: 'error', icon: 'i-x', duration: 8000 });
+    } finally {
+      state.publishing = false;
+      updateBridgeStatus();
+    }
+  }
+
+  function chooseReferenceVideo(file) {
+    if (!file) return;
+    if (!(file.type || '').startsWith('video/')) {
+      toast('Escolha um vídeo de referência (MP4, MOV, WebM…).', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    state.refVideoFile = file;
+    els.refVideoName.textContent = file.name;
+    toast('Referência em vídeo anexada. Ela sobe junto com o Brief.', { icon: 'i-film' });
+  }
+
   function wireEvents() {
     els.openVideoBtn.addEventListener('click', () => els.videoInput.click());
     els.openVideoBtn2.addEventListener('click', () => els.videoInput.click());
@@ -2233,6 +2781,56 @@
 
     els.exportBtn.addEventListener('click', exportForAI);
 
+    els.bridgeBtn.addEventListener('click', openBridgeModal);
+    els.closeBridgeBtn.addEventListener('click', () => {
+      els.bridgeModal.hidden = true;
+    });
+    els.bridgeModal.addEventListener('mousedown', (event) => {
+      if (event.target === els.bridgeModal) els.bridgeModal.hidden = true;
+    });
+    els.publishBtn.addEventListener('click', publishForAI);
+    els.copyMcpBtn.addEventListener('click', async () => {
+      if (!state.mcpInfo) return;
+      const text = JSON.stringify(state.mcpInfo.config, null, 2);
+      const ok = await copyText(text);
+      toast(ok ? 'Conexão MCP copiada. Cole nas configurações do Claude/Antigravity.' : 'Não consegui copiar.', {
+        kind: ok ? '' : 'warn',
+        icon: ok ? 'i-copy' : 'i-info',
+      });
+    });
+    els.copyBriefPathBtn.addEventListener('click', async () => {
+      const dir = state.published && state.published.dir;
+      if (!dir) return;
+      const ok = await copyText(`${dir}\\brief.json`);
+      toast(ok ? 'Caminho do Brief copiado.' : 'Não consegui copiar o caminho.', {
+        kind: ok ? '' : 'warn',
+        icon: ok ? 'i-copy' : 'i-info',
+      });
+    });
+    els.refVideoBtn.addEventListener('click', () => els.refVideoInput.click());
+    els.refVideoInput.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      chooseReferenceVideo(file);
+    });
+
+    els.audioBtn.addEventListener('click', openAudioModal);
+    els.closeAudioBtn.addEventListener('click', () => {
+      els.audioModal.hidden = true;
+    });
+    els.audioModal.addEventListener('mousedown', (event) => {
+      if (event.target === els.audioModal) els.audioModal.hidden = true;
+    });
+    els.musicPickBtn.addEventListener('click', () => els.musicInput.click());
+    els.musicInput.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      chooseMusic(file);
+    });
+    els.markStartBtn.addEventListener('click', markAudioStart);
+    els.markEndBtn.addEventListener('click', markAudioEnd);
+    els.addAudioBtn.addEventListener('click', addAudioRange);
+
     els.playBtn.addEventListener('click', togglePlay);
     els.video.addEventListener('click', togglePlay);
     els.video.addEventListener('play', updatePlayIcon);
@@ -2242,6 +2840,11 @@
       if (!state.scrubbing) syncSeek();
     });
     els.video.addEventListener('seeked', syncSeek);
+    els.video.addEventListener('timeupdate', () => syncAudio());
+    els.video.addEventListener('play', () => syncAudio(true));
+    els.video.addEventListener('pause', () => syncAudio());
+    els.video.addEventListener('seeked', () => syncAudio(true));
+    els.video.addEventListener('volumechange', () => syncAudio(true));
     els.video.addEventListener('error', () => {
       if (!state.file) return;
       toast('Não consegui abrir este vídeo. Tente MP4 (H.264) ou WebM.', { kind: 'error', icon: 'i-film', duration: 7000 });
@@ -2267,6 +2870,7 @@
     els.muteBtn.addEventListener('click', () => {
       els.video.muted = !els.video.muted;
       updateMuteIcon();
+      syncAudio(true);
     });
 
     els.fsBtn.addEventListener('click', () => {
@@ -2516,12 +3120,29 @@
           els.deviceModal.hidden = true;
           return;
         }
+        if (!els.bridgeModal.hidden) {
+          els.bridgeModal.hidden = true;
+          return;
+        }
+        if (!els.audioModal.hidden) {
+          els.audioModal.hidden = true;
+          return;
+        }
         if (state.mic.listening) {
           stopMic();
           return;
         }
       }
-      if (!els.confirmModal.hidden || !els.exportModal.hidden || !els.deviceModal.hidden || !els.lightbox.hidden) return;
+      if (
+        !els.confirmModal.hidden ||
+        !els.exportModal.hidden ||
+        !els.deviceModal.hidden ||
+        !els.bridgeModal.hidden ||
+        !els.audioModal.hidden ||
+        !els.lightbox.hidden
+      ) {
+        return;
+      }
 
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !els.panelBody.hidden) {
         event.preventDefault();
@@ -2607,6 +3228,8 @@
     setColor('#FF4D0D');
     els.exportBtn.disabled = true;
     els.captureBtn.disabled = true;
+    renderAudioBands();
+    updateBridgeStatus();
 
     try {
       if (window.self !== window.top) {
@@ -2632,6 +3255,14 @@
       buildExportPayload,
       makeZip,
       DB,
+      publishForAI,
+      openBridgeModal,
+      openAudioModal,
+      buildBridgePrompt,
+      syncAudio,
+      projectIdForState,
+      addAudioRange,
+      renderAudioBands,
     };
     window.NexFrame = api;
     window.FrameFix = api; // compatibilidade com versões anteriores

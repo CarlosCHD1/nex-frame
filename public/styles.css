@@ -1544,8 +1544,175 @@ a.btn { text-decoration: none; }
   .modal-actions .btn { flex: 1; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+/* ---------------------------------------------------------
+   Bridge (IA) e trilha (som)
+   --------------------------------------------------------- */
+
+.audio-bands { position: absolute; inset: 0; pointer-events: none; }
+
+.audio-band {
+  position: absolute;
+  top: 1px;
+  height: 3px;
+  border-radius: 99px;
+  background: #FF8A5B;
+  box-shadow: 0 0 0 1px rgba(255, 77, 13, .45);
+  opacity: .9;
+}
+
+.modal-card--bridge { width: min(660px, 100%); }
+.modal-card--audio { width: min(560px, 100%); }
+
+.bridge-status {
+  margin: 4px 0 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .03);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bridge-status strong { color: var(--text); font-weight: 600; }
+
+.bridge-progress {
+  margin: 0 0 12px;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.bridge-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.bridge-actions .btn { flex: 1 1 auto; justify-content: center; }
+
+.bridge-config {
+  margin: 16px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .025);
+  overflow: hidden;
+}
+
+.bridge-config summary {
+  padding: 11px 13px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bridge-config pre {
+  margin: 0;
+  padding: 0 13px 13px;
+  overflow: auto;
+  max-height: 190px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.bridge-ref {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.bridge-ref-text { flex: 1 1 230px; }
+.bridge-ref-text strong { display: block; font-size: 12.5px; }
+.bridge-ref-text strong span { color: var(--muted); font-weight: 400; }
+.bridge-ref-text small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.bridge-ref-name { color: var(--muted); font-size: 11.5px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.bridge-note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.audio-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+
+.audio-track span { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 150px; }
+
+.audio-times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.audio-time {
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: grid;
+  gap: 3px;
+}
+
+.audio-time > span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.audio-time strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.audio-time .link-btn { justify-self: start; font-size: 11.5px; }
+
+.audio-sliders { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 10px; margin: 14px 0; }
+
+.audio-sliders label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.audio-sliders input[type="number"] {
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .04);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.audio-sliders input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+.audio-ranges { display: grid; gap: 6px; margin-top: 14px; }
+
+.audio-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.audio-range b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.audio-range span { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-range button { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 3px; }
+.audio-range button:hover { color: var(--danger, #ff6b5e); }
+
+.audio-hint { color: var(--muted); font-size: 11.5px; margin: 10px 0 0; line-height: 1.45; }
+
+@media (max-width: 700px) {
+  .audio-sliders { grid-template-columns: 1fr; }
+  .bridge-actions .btn { flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {  *, *::before, *::after {
     animation-duration: .001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .001ms !important;

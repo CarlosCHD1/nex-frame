@@ -15,6 +15,19 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { exec, execFile } from 'node:child_process';
+import {
+  ensureBridge,
+  publishProject,
+  saveVideo,
+  saveReferenceVideo,
+  readBrief,
+  listProjects,
+  handleRpc,
+  renderProject,
+  getToken,
+  mcpInfo,
+  BRIDGE_DIR,
+} from './bridge-core.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -57,6 +70,13 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.aac': 'audio/aac',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
 };
@@ -420,6 +440,163 @@ async function handleDownload(req, res, url) {
   else res.end(zip);
 }
 
+function isLoopback(req) {
+  const address = String(req.socket?.remoteAddress || '');
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+async function serveBridge(req, res, pathname) {
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname);
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'URL invalida' });
+    return;
+  }
+  const match = /^\/api\/bridge\/([^/]+)\/(.+)$/.exec(relative);
+  if (!match) {
+    sendJson(res, 404, { ok: false, error: 'Arquivo nao encontrado' });
+    return;
+  }
+  const projectId = match[1];
+  const filePart = match[2];
+  const dir = path.join(BRIDGE_DIR, projectId);
+  const target = path.normalize(path.join(dir, filePart));
+  if (!target.startsWith(dir + path.sep)) {
+    sendJson(res, 403, { ok: false, error: 'Acesso negado' });
+    return;
+  }
+  try {
+    const info = await stat(target);
+    if (!info.isFile()) throw new Error('nao e arquivo');
+    const data = await readFile(target);
+    const type = MIME[path.extname(target).toLowerCase()] || 'application/octet-stream';
+    const range = String(req.headers.range || '');
+    if (range.startsWith('bytes=')) {
+      const [startText, endText] = range.slice(6).split('-');
+      const start = Math.max(0, Number(startText) || 0);
+      const end = endText ? Math.min(data.length - 1, Number(endText)) : data.length - 1;
+      if (start > end || start >= data.length) {
+        res.writeHead(416, { 'Content-Range': `bytes */${data.length}` });
+        res.end();
+        return;
+      }
+      const chunk = data.subarray(start, end + 1);
+      res.writeHead(206, {
+        'Content-Type': type,
+        'Content-Length': chunk.length,
+        'Content-Range': `bytes ${start}-${end}/${data.length}`,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+      });
+      res.end(req.method === 'HEAD' ? undefined : chunk);
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Content-Length': data.length,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  } catch {
+    sendJson(res, 404, { ok: false, error: 'Arquivo nao encontrado' });
+  }
+}
+
+async function handleMcp(req, res) {
+  const token = await getToken();
+  const header = String(req.headers.authorization || '');
+  const provided = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!provided || provided !== token) {
+    sendJson(res, 401, { ok: false, error: 'Token MCP invalido' });
+    return;
+  }
+  const raw = await readBody(req);
+  let message;
+  try {
+    message = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+  const response = await handleRpc(message);
+  if (!response) {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, response);
+}
+
+async function handlePublish(req, res) {
+  const raw = await readBody(req);
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+  const result = await publishProject(payload);
+  sendJson(res, 200, {
+    ok: true,
+    projectId: result.brief.projectId,
+    dir: result.dir,
+    brief: result.brief,
+  });
+}
+
+async function handlePublishVideo(req, res, url) {
+  const projectId = url.searchParams.get('project');
+  if (!projectId) {
+    sendJson(res, 400, { ok: false, error: 'Projeto nao informado' });
+    return;
+  }
+  const raw = await readBody(req);
+  const result = await saveVideo(
+    projectId,
+    raw,
+    req.headers['content-type'] || 'video/mp4',
+    req.headers['x-file-name'] ? decodeURIComponent(String(req.headers['x-file-name'])) : 'video.mp4',
+  );
+  sendJson(res, 200, {
+    ok: true,
+    projectId: result.brief.projectId,
+    sha256: result.sha256,
+    video: result.brief.video,
+  });
+}
+
+async function handlePublishReference(req, res, url) {
+  const projectId = url.searchParams.get('project');
+  if (!projectId) {
+    sendJson(res, 400, { ok: false, error: 'Projeto nao informado' });
+    return;
+  }
+  const raw = await readBody(req);
+  const result = await saveReferenceVideo(
+    projectId,
+    raw,
+    req.headers['content-type'] || 'video/mp4',
+    req.headers['x-file-name'] ? decodeURIComponent(String(req.headers['x-file-name'])) : 'referencia.mp4',
+  );
+  sendJson(res, 200, { ok: true, projectId: result.brief.projectId, sha256: result.sha256 });
+}
+
+async function handleRender(req, res) {
+  const raw = await readBody(req);
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'JSON invalido' });
+    return;
+  }
+  const result = await renderProject(payload?.projectId);
+  sendJson(res, 200, { ok: true, ...result });
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
@@ -429,10 +606,67 @@ async function handle(req, res) {
       ok: true,
       app: 'Nex-Frame',
       exports: EXPORTS_DIR,
+      bridge: BRIDGE_DIR,
       host: HOST,
       port: listeningPort,
       lan: lanUrls(listeningPort),
     });
+    return;
+  }
+  if (pathname === '/api/mcp-info' && req.method === 'GET') {
+    const origin = `http://${req.headers.host || `127.0.0.1:${listeningPort}`}`;
+    const info = mcpInfo(listeningPort, origin);
+    const token = isLoopback(req) ? await getToken() : '';
+    const config = {
+      mcpServers: {
+        'nex-frame': {
+          command: info.node,
+          args: [info.server],
+        },
+      },
+    };
+    sendJson(res, 200, {
+      ok: true,
+      ...info,
+      bridge: BRIDGE_DIR,
+      token,
+      config,
+      http: token ? { endpoint: info.endpoint, token } : null,
+    });
+    return;
+  }
+  if (pathname === '/api/publish' && req.method === 'POST') {
+    await handlePublish(req, res);
+    return;
+  }
+  if (pathname === '/api/publish-video' && req.method === 'POST') {
+    await handlePublishVideo(req, res, url);
+    return;
+  }
+  if (pathname === '/api/publish-reference' && req.method === 'POST') {
+    await handlePublishReference(req, res, url);
+    return;
+  }
+  if (pathname === '/api/render' && req.method === 'POST') {
+    await handleRender(req, res);
+    return;
+  }
+  if (pathname === '/api/brief' && req.method === 'GET') {
+    const brief = await readBrief(url.searchParams.get('project'));
+    if (brief) sendJson(res, 200, { ok: true, brief, dir: path.join(BRIDGE_DIR, brief.projectId) });
+    else sendJson(res, 404, { ok: false, error: 'Brief nao encontrado' });
+    return;
+  }
+  if (pathname === '/api/projects' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, projects: await listProjects() });
+    return;
+  }
+  if (pathname === '/mcp' && req.method === 'POST') {
+    await handleMcp(req, res);
+    return;
+  }
+  if (pathname.startsWith('/api/bridge/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    await serveBridge(req, res, pathname);
     return;
   }
   if (pathname === '/api/export' && req.method === 'POST') {
@@ -484,6 +718,7 @@ function start(port, tries = 25) {
 }
 
 await mkdir(EXPORTS_DIR, { recursive: true });
+await ensureBridge();
 const { port } = await start(START_PORT);
 listeningPort = port;
 const url = `http://127.0.0.1:${port}`;

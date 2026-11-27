@@ -1,0 +1,732 @@
+#!/usr/bin/env node
+/**
+ * Nex-Frame Bridge — nucleo compartilhado.
+ *
+ * Um "Brief" por projeto/video, com identificacao pelo SHA-256 do arquivo.
+ * O MCP (stdio e HTTP) le esse Brief e expoe ferramentas para a IA.
+ * Tudo fica em ./bridge, nada sai do computador sem publicar.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.dirname(fileURLToPath(import.meta.url));
+export const BRIDGE_DIR = path.join(ROOT, 'bridge');
+const TOKEN_FILE = path.join(BRIDGE_DIR, '.mcp-token');
+const SERVER_FILE = path.join(ROOT, 'mcp-server.mjs');
+const SCHEMA = 'nexframe.brief.v1';
+
+function safeId(value) {
+  const clean = String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 90);
+  return clean || 'projeto';
+}
+
+function projectDir(projectId) {
+  return path.join(BRIDGE_DIR, safeId(projectId));
+}
+
+function projectUrl(projectId, relative) {
+  const parts = String(relative || '')
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part));
+  return `/api/bridge/${encodeURIComponent(safeId(projectId))}/${parts.join('/')}`;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function decodeDataUrl(value) {
+  const text = String(value || '');
+  const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(text);
+  if (!match) return null;
+  const mime = match[1] || 'application/octet-stream';
+  try {
+    const buffer = match[2]
+      ? Buffer.from(match[3], 'base64')
+      : Buffer.from(decodeURIComponent(match[3]), 'utf8');
+    return { mime, buffer };
+  } catch {
+    return null;
+  }
+}
+
+function extensionFor(mime, name) {
+  const byMime = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/aac': 'aac',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/ogg': 'ogg',
+    'audio/webm': 'webm',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-matroska': 'mkv',
+  };
+  if (byMime[mime]) return byMime[mime];
+  const ext = path.extname(String(name || '')).replace(/^\./, '').toLowerCase();
+  if (/^[a-z0-9]{2,5}$/.test(ext)) return ext;
+  return 'bin';
+}
+
+function mimeFor(file) {
+  const ext = path.extname(file).toLowerCase();
+  return (
+    {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.wav': 'audio/wav',
+      '.ogg': 'audio/ogg',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime',
+      '.mkv': 'video/x-matroska',
+      '.json': 'application/json',
+      '.md': 'text/markdown; charset=utf-8',
+      '.txt': 'text/plain; charset=utf-8',
+    }[ext] || 'application/octet-stream'
+  );
+}
+
+async function ensureDir(dir) {
+  await mkdir(dir, { recursive: true });
+}
+
+export async function ensureBridge() {
+  await ensureDir(BRIDGE_DIR);
+  try {
+    await readFile(TOKEN_FILE, 'utf8');
+  } catch {
+    await writeFile(TOKEN_FILE, randomBytes(24).toString('hex'), 'utf8');
+  }
+}
+
+export async function getToken() {
+  await ensureBridge();
+  return (await readFile(TOKEN_FILE, 'utf8')).trim();
+}
+
+export async function readBrief(projectId) {
+  if (!projectId) return null;
+  try {
+    const raw = await readFile(path.join(projectDir(projectId), 'brief.json'), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function listProjects() {
+  await ensureBridge();
+  const entries = await readdir(BRIDGE_DIR, { withFileTypes: true }).catch(() => []);
+  const projects = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const brief = await readBrief(entry.name);
+    if (!brief) continue;
+    projects.push({
+      projectId: brief.projectId,
+      video: brief.video?.name || '',
+      duration: brief.video?.duration || 0,
+      points: Array.isArray(brief.points) ? brief.points.length : 0,
+      audio: Array.isArray(brief.audio) ? brief.audio.length : 0,
+      sha256: brief.video?.sha256 || '',
+      updatedAt: brief.updatedAt || '',
+    });
+  }
+  projects.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  return projects;
+}
+
+async function saveDataAsset(dir, relative, dataUrl) {
+  const decoded = decodeDataUrl(dataUrl);
+  if (!decoded || !decoded.buffer.length) return null;
+  const target = path.join(dir, relative);
+  await ensureDir(path.dirname(target));
+  await writeFile(target, decoded.buffer);
+  return { relative: relative.split(path.sep).join('/'), mime: decoded.mime, bytes: decoded.buffer.length };
+}
+
+function timecode(seconds) {
+  const total = Math.max(0, Number(seconds) || 0);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = Math.floor(total % 60);
+  const ms = Math.round((total - Math.floor(total)) * 1000);
+  const base = `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+  return hours > 0 ? `${hours}:${base}` : base;
+}
+
+/**
+ * Publica o Brief + frames/referencias/audios.
+ * O video em si sobe separado (saveVideo) para nao pesar o JSON.
+ */
+export async function publishProject(meta) {
+  await ensureBridge();
+  const projectId = safeId(meta?.projectId);
+  const dir = projectDir(projectId);
+  const previous = await readBrief(projectId);
+  await ensureDir(dir);
+
+  for (const sub of ['frames', 'refs', 'audio']) {
+    await rm(path.join(dir, sub), { recursive: true, force: true });
+    await ensureDir(path.join(dir, sub));
+  }
+
+  const inputPoints = Array.isArray(meta?.points) ? meta.points.slice() : [];
+  inputPoints.sort((a, b) => Number(a.time || 0) - Number(b.time || 0) || String(a.id || '').localeCompare(String(b.id || '')));
+
+  const points = [];
+  for (let index = 0; index < inputPoints.length; index += 1) {
+    const input = inputPoints[index];
+    const id = safeId(input.id || `p${index + 1}`);
+    const prefix = `${String(index + 1).padStart(2, '0')}-${id}`;
+    const frameSource = input.annotated || input.frame || '';
+    const savedFrame = await saveDataAsset(dir, path.join('frames', `${prefix}.png`), frameSource);
+    const refs = [];
+    const inputRefs = Array.isArray(input.refs) ? input.refs : [];
+    for (let refIndex = 0; refIndex < inputRefs.length; refIndex += 1) {
+      const saved = await saveDataAsset(dir, path.join('refs', `${prefix}-${String.fromCharCode(97 + refIndex)}.png`), inputRefs[refIndex]);
+      if (saved) {
+        refs.push({
+          file: saved.relative,
+          url: projectUrl(projectId, saved.relative),
+        });
+      }
+    }
+    points.push({
+      id,
+      time: Math.round((Number(input.time) || 0) * 1000) / 1000,
+      timecode: timecode(input.time),
+      intent: input.intent === 'keep' ? 'keep' : 'fix',
+      note: String(input.note || input.text || '').trim(),
+      frame: savedFrame ? savedFrame.relative : null,
+      frameUrl: savedFrame ? projectUrl(projectId, savedFrame.relative) : null,
+      refs,
+      strokes: Array.isArray(input.strokes) ? input.strokes : [],
+      createdAt: input.createdAt || null,
+    });
+  }
+
+  const inputAudio = Array.isArray(meta?.audio) ? meta.audio : [];
+  const audio = [];
+  for (let index = 0; index < inputAudio.length; index += 1) {
+    const input = inputAudio[index];
+    const id = safeId(input.id || `a${index + 1}`);
+    const start = Math.max(0, Number(input.start) || 0);
+    const end = Math.max(start + 0.05, Number(input.end) || start + 0.05);
+    const decoded = decodeDataUrl(input.data);
+    let saved = null;
+    if (decoded) {
+      const ext = extensionFor(decoded.mime, input.name);
+      saved = await saveDataAsset(dir, path.join('audio', `${String(index + 1).padStart(2, '0')}-${id}.${ext}`), input.data);
+    }
+    audio.push({
+      id,
+      name: String(input.name || `audio-${index + 1}`),
+      start: Math.round(start * 1000) / 1000,
+      end: Math.round(end * 1000) / 1000,
+      volume: Math.max(0, Math.min(2, Number(input.volume) || 1)),
+      fadeIn: Math.max(0, Number(input.fadeIn) || 0),
+      fadeOut: Math.max(0, Number(input.fadeOut) || 0),
+      file: saved ? saved.relative : null,
+      url: saved ? projectUrl(projectId, saved.relative) : null,
+    });
+  }
+
+  const inputRefs = Array.isArray(meta?.references) ? meta.references : [];
+  const references = inputRefs.map((ref) => ({
+    kind: ref.kind || 'video',
+    name: String(ref.name || 'referencia'),
+    file: ref.file || null,
+    url: ref.file ? projectUrl(projectId, ref.file) : null,
+  }));
+
+  const video = {
+    name: String(meta?.video?.name || 'video'),
+    size: Number(meta?.video?.size) || 0,
+    mime: String(meta?.video?.mime || meta?.video?.type || ''),
+    duration: Number(meta?.video?.duration) || 0,
+    width: Number(meta?.video?.width) || 0,
+    height: Number(meta?.video?.height) || 0,
+    sha256: previous?.video?.sha256 || '',
+    file: previous?.video?.file || null,
+    path: previous?.video?.path || null,
+    url: previous?.video?.file ? projectUrl(projectId, previous.video.file) : null,
+  };
+
+  const brief = {
+    schema: SCHEMA,
+    projectId,
+    createdAt: previous?.createdAt || nowIso(),
+    updatedAt: nowIso(),
+    video,
+    points,
+    audio,
+    references,
+    prompt: String(meta?.prompt || ''),
+    stats: {
+      points: points.length,
+      audio: audio.length,
+      duration: video.duration,
+    },
+  };
+
+  await writeFile(path.join(dir, 'brief.json'), JSON.stringify(brief, null, 2), 'utf8');
+  return { brief, dir };
+}
+
+export async function saveVideo(projectId, buffer, mime, originalName) {
+  const brief = await readBrief(projectId);
+  if (!brief) throw new Error('Projeto nao publicado');
+  if (!buffer || !buffer.length) throw new Error('Video vazio');
+  const dir = projectDir(projectId);
+  const ext = extensionFor(mime, originalName);
+  const file = `source.${ext}`;
+  await writeFile(path.join(dir, file), buffer);
+  const hash = createHash('sha256').update(buffer).digest('hex');
+  brief.video = {
+    ...brief.video,
+    name: originalName || brief.video.name,
+    size: buffer.length,
+    mime: mime || brief.video.mime,
+    sha256: hash,
+    file,
+    path: path.join(dir, file),
+    url: projectUrl(projectId, file),
+  };
+  brief.updatedAt = nowIso();
+  await writeFile(path.join(dir, 'brief.json'), JSON.stringify(brief, null, 2), 'utf8');
+  return { brief, sha256: hash };
+}
+
+export async function saveReferenceVideo(projectId, buffer, mime, originalName) {
+  const brief = await readBrief(projectId);
+  if (!brief) throw new Error('Projeto nao publicado');
+  if (!buffer || !buffer.length) throw new Error('Referencia vazia');
+  const dir = projectDir(projectId);
+  const ext = extensionFor(mime, originalName);
+  const file = `reference.${ext}`;
+  await writeFile(path.join(dir, file), buffer);
+  const hash = createHash('sha256').update(buffer).digest('hex');
+  brief.references = (brief.references || []).filter((ref) => ref.kind !== 'video');
+  brief.references.push({
+    kind: 'video',
+    name: originalName || 'referencia',
+    file,
+    url: projectUrl(projectId, file),
+    sha256: hash,
+    size: buffer.length,
+  });
+  brief.updatedAt = nowIso();
+  await writeFile(path.join(dir, 'brief.json'), JSON.stringify(brief, null, 2), 'utf8');
+  return { brief, sha256: hash };
+}
+
+function run(command, args, timeout = 120000) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (error) {
+        reject(Object.assign(error, { stdout, stderr }));
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+async function hasAudioStream(file) {
+  try {
+    const { stdout } = await run('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'a',
+      '-show_entries', 'stream=index',
+      '-of', 'csv=p=0',
+      file,
+    ], 30000);
+    return String(stdout || '').trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Renderiza a trilha sobre o video inteiro (cortes visuais ficam no plano da IA).
+ * Se o video tiver audio proprio, ele e misturado com a musica.
+ */
+export async function renderProject(projectId) {
+  const brief = await readBrief(projectId);
+  if (!brief) throw new Error('Projeto nao publicado');
+  const source = brief.video?.path;
+  if (!source) throw new Error('Video ainda nao publicado');
+  const audioItems = (brief.audio || []).filter((item) => item.file);
+  if (!audioItems.length) throw new Error('Nenhuma trilha publicada');
+
+  const dir = projectDir(projectId);
+  const rendersDir = path.join(dir, 'renders');
+  await ensureDir(rendersDir);
+  const output = path.join(rendersDir, `trilha-${Date.now()}.mp4`);
+
+  const sourceHasAudio = await hasAudioStream(source);
+  const sourceExt = path.extname(source).toLowerCase();
+  const copyVideo = ['.mp4', '.m4v', '.mov'].includes(sourceExt);
+  const args = ['-y', '-i', source];
+  for (const item of audioItems) args.push('-i', path.join(dir, item.file));
+
+  const filters = [];
+  audioItems.forEach((item, index) => {
+    const duration = Math.max(0.05, item.end - item.start);
+    const volume = Math.max(0, Math.min(2, item.volume || 1));
+    const start = Math.max(0, item.start);
+    let chain = `[${index + 1}:a]atrim=0:${duration.toFixed(3)},asetpts=PTS-STARTPTS,volume=${volume.toFixed(3)}`;
+    if (item.fadeIn > 0) chain += `,afade=t=in:st=0:d=${Number(item.fadeIn).toFixed(3)}`;
+    if (item.fadeOut > 0) {
+      const outStart = Math.max(0, duration - Number(item.fadeOut));
+      chain += `,afade=t=out:st=${outStart.toFixed(3)}:d=${Number(item.fadeOut).toFixed(3)}`;
+    }
+    chain += `,adelay=${Math.round(start * 1000)}:all=1[m${index}]`;
+    filters.push(chain);
+  });
+
+  const mixInputs = audioItems.map((_, index) => `[m${index}]`).join('');
+  if (sourceHasAudio) {
+    filters.push('[0:a]anull[base]');
+    filters.push(`[base]${mixInputs}amix=inputs=${audioItems.length + 1}:duration=first:dropout_transition=0[aout]`);
+  } else {
+    filters.push(`${mixInputs}amix=inputs=${audioItems.length}:duration=longest:dropout_transition=0[aout]`);
+  }
+
+  args.push(
+    '-filter_complex', filters.join(';'),
+    '-map', '0:v',
+    '-map', '[aout]',
+  );
+  if (copyVideo) {
+    args.push('-c:v', 'copy');
+  } else {
+    // WebM/VP8/VP9 e MKV nao entram em MP4 por copia; recodifica para H.264.
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+  }
+  args.push(
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-shortest',
+    '-movflags', '+faststart',
+    output,
+  );
+
+  await run('ffmpeg', args, 20 * 60 * 1000);
+  const file = path.relative(dir, output).split(path.sep).join('/');
+  brief.renders = Array.isArray(brief.renders) ? brief.renders : [];
+  brief.renders.unshift({
+    file,
+    url: projectUrl(projectId, file),
+    createdAt: nowIso(),
+    kind: 'audio-mix',
+  });
+  brief.renders = brief.renders.slice(0, 20);
+  brief.updatedAt = nowIso();
+  await writeFile(path.join(dir, 'brief.json'), JSON.stringify(brief, null, 2), 'utf8');
+  return {
+    file,
+    path: output,
+    url: projectUrl(projectId, file),
+    sourceHasAudio,
+  };
+}
+
+/* ---------------------------------------------------------
+   MCP
+   --------------------------------------------------------- */
+
+const TOOLS = [
+  {
+    name: 'nexframe_list_projects',
+    description: 'Lista os projetos publicados no Nex-Frame (video, pontos, trilha, hash).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'nexframe_get_brief',
+    description: 'Le o Brief completo de um projeto: video, timecodes, observacoes, frames, referencias, trilha e prompt.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string', description: 'ID do projeto retornado por nexframe_list_projects.' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_get_frame',
+    description: 'Retorna a imagem anotada de um ponto do Brief, para a IA ver exatamente o ajuste.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        pointId: { type: 'string', description: 'ID do ponto no Brief.' },
+      },
+      required: ['projectId', 'pointId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_get_video',
+    description: 'Retorna o caminho local, a URL e o SHA-256 do video do projeto. O hash garante que e o video certo.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_save_edit_plan',
+    description: 'Salva o plano de edicao (EDL/JSON) proposto pela IA dentro do projeto, para o renderizador ou o modelo de video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        plan: { type: 'object', description: 'Plano de edicao em JSON.' },
+      },
+      required: ['projectId', 'plan'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_render_audio',
+    description: 'Renderiza a trilha publicada sobre o video, misturando com o audio original quando existir. Retorna o MP4.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+];
+
+function textContent(text) {
+  return { type: 'text', text: String(text) };
+}
+
+function toolResult(content, isError = false) {
+  return { content: Array.isArray(content) ? content : [textContent(content)], isError };
+}
+
+async function callTool(name, args) {
+  if (name === 'nexframe_list_projects') {
+    const projects = await listProjects();
+    return toolResult(JSON.stringify({ projects }, null, 2));
+  }
+
+  if (name === 'nexframe_get_brief') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado. Use nexframe_list_projects.', true);
+    return toolResult(JSON.stringify(brief, null, 2));
+  }
+
+  if (name === 'nexframe_get_video') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    return toolResult(
+      JSON.stringify(
+        {
+          projectId: brief.projectId,
+          name: brief.video?.name,
+          sha256: brief.video?.sha256,
+          path: brief.video?.path,
+          url: brief.video?.url,
+          duration: brief.video?.duration,
+          width: brief.video?.width,
+          height: brief.video?.height,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  if (name === 'nexframe_get_frame') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    const point = (brief.points || []).find((item) => item.id === args?.pointId);
+    if (!point || !point.frame) return toolResult('Frame nao encontrado.', true);
+    const file = path.join(projectDir(brief.projectId), point.frame);
+    const data = await readFile(file);
+    return {
+      content: [
+        textContent(`Frame do ponto ${point.id} — ${point.timecode} — ${point.intent === 'keep' ? 'manter' : 'ajustar'}.`),
+        { type: 'image', data: data.toString('base64'), mimeType: 'image/png' },
+      ],
+      isError: false,
+    };
+  }
+
+  if (name === 'nexframe_save_edit_plan') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    const dir = projectDir(brief.projectId);
+    const editsDir = path.join(dir, 'edits');
+    await ensureDir(editsDir);
+    const planId = `plan-${Date.now()}`;
+    const plan = {
+      projectId: brief.projectId,
+      videoSha256: brief.video?.sha256 || '',
+      createdAt: nowIso(),
+      plan: args?.plan || {},
+    };
+    const file = path.join(editsDir, `${planId}.json`);
+    await writeFile(file, JSON.stringify(plan, null, 2), 'utf8');
+    return toolResult(
+      JSON.stringify(
+        {
+          ok: true,
+          planId,
+          file,
+          videoSha256: brief.video?.sha256 || '',
+          note: 'Plano salvo no projeto. O render visual pode ser feito pelo modelo de video ou por um editor a partir deste JSON.',
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  if (name === 'nexframe_render_audio') {
+    const result = await renderProject(args?.projectId);
+    return toolResult(JSON.stringify({ ok: true, ...result }, null, 2));
+  }
+
+  return toolResult(`Ferramenta desconhecida: ${name}`, true);
+}
+
+export async function handleRpc(message) {
+  if (!message || typeof message !== 'object') return null;
+  const { id, method, params } = message;
+  const isNotification = id === undefined || id === null;
+
+  try {
+    if (method === 'initialize') {
+      const requested = params?.protocolVersion;
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: requested || '2024-11-05',
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
+          serverInfo: { name: 'nex-frame', version: '1.0.0' },
+          instructions:
+            'Nex-Frame Bridge. Leia o Brief antes de propor qualquer edicao. O campo video.sha256 identifica o video correto; confira antes de aplicar. Use nexframe_save_edit_plan para registrar o plano e nexframe_render_audio para renderizar a trilha.',
+        },
+      };
+    }
+
+    if (method === 'notifications/initialized' || method === 'notifications/cancelled') return null;
+    if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+
+    if (method === 'tools/list') {
+      return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+    }
+
+    if (method === 'tools/call') {
+      const result = await callTool(params?.name, params?.arguments || {});
+      return { jsonrpc: '2.0', id, result };
+    }
+
+    if (method === 'resources/list') {
+      const projects = await listProjects();
+      const resources = [
+        { uri: 'nexframe://projects', name: 'Projetos publicados', mimeType: 'application/json' },
+      ];
+      for (const project of projects) {
+        resources.push({
+          uri: `nexframe://projects/${project.projectId}/brief`,
+          name: `Brief ${project.projectId}`,
+          mimeType: 'application/json',
+        });
+      }
+      return { jsonrpc: '2.0', id, result: { resources } };
+    }
+
+    if (method === 'resources/read') {
+      const uri = String(params?.uri || '');
+      if (uri === 'nexframe://projects') {
+        const projects = await listProjects();
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ projects }, null, 2) }] },
+        };
+      }
+      const match = /^nexframe:\/\/projects\/([^/]+)\/(brief|frame|audio)\/?([^?]*)$/.exec(uri);
+      if (!match) return { jsonrpc: '2.0', id, error: { code: -32602, message: 'URI invalida' } };
+      const projectId = decodeURIComponent(match[1]);
+      const kind = match[2];
+      const tail = decodeURIComponent(match[3] || '');
+      const brief = await readBrief(projectId);
+      if (!brief) return { jsonrpc: '2.0', id, error: { code: -32004, message: 'Projeto nao encontrado' } };
+      if (kind === 'brief') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(brief, null, 2) }] },
+        };
+      }
+      if (!tail) return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Arquivo nao informado' } };
+      const dir = projectDir(projectId);
+      const target = path.normalize(path.join(dir, tail));
+      if (!target.startsWith(dir + path.sep)) {
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Caminho invalido' } };
+      }
+      const data = await readFile(target);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          contents: [
+            {
+              uri,
+              mimeType: mimeFor(target),
+              blob: data.toString('base64'),
+            },
+          ],
+        },
+      };
+    }
+
+    if (isNotification) return null;
+    return { jsonrpc: '2.0', id, error: { code: -32601, message: `Metodo nao encontrado: ${method}` } };
+  } catch (error) {
+    if (isNotification) return null;
+    return { jsonrpc: '2.0', id, error: { code: -32603, message: error.message || 'Erro interno' } };
+  }
+}
+
+export function mcpInfo(port, origin) {
+  return {
+    node: process.execPath,
+    server: SERVER_FILE,
+    bridge: BRIDGE_DIR,
+    endpoint: `${origin || `http://127.0.0.1:${port}`}/mcp`,
+    nodeVersion: process.version,
+  };
+}
