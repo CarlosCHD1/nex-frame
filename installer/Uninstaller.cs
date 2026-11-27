@@ -49,10 +49,30 @@ static class Program
 
         try
         {
+            string stopScript = Path.Combine(dir, "stop.mjs");
+            string nodePath = Path.Combine(dir, "runtime\\node.exe");
+            if (File.Exists(stopScript) && File.Exists(nodePath))
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = nodePath;
+                psi.Arguments = "\"" + stopScript + "\"";
+                psi.WorkingDirectory = dir;
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                Process stop = Process.Start(psi);
+                if (stop != null) stop.WaitForExit(4000);
+            }
+        }
+        catch { }
+
+        try
+        {
             string desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Nex-Frame.lnk");
             if (File.Exists(desktop)) File.Delete(desktop);
             string start = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Nex-Frame.lnk");
             if (File.Exists(start)) File.Delete(start);
+            string stopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Parar Nex-Frame.lnk");
+            if (File.Exists(stopLink)) File.Delete(stopLink);
         }
         catch { }
 

@@ -19,11 +19,23 @@ O logotipo é o mesmo do Nexflow.
 3. Ele instala para o seu usuário, cria o atalho **Nex-Frame**, importa as exportações antigas e pode ser desinstalado pelo Windows.
 4. O app abre em `http://127.0.0.1:4317`.
 
-A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o atalho Nex-Frame; o servidor fica na bandeja do Windows.
+A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o atalho **Nex-Frame**; o atalho usa o **Node.js** (assinado) e o `start.mjs`, sem depender do `Nex-Frame.exe` antigo.
+
+### Se o Windows Defender barrar
+
+O `Nex-Frame.exe` antigo é um executável sem assinatura digital; o Windows Defender, o SmartScreen ou o Smart App Control podem bloqueá-lo. O atalho novo do Nex-Frame foi feito justamente para não usar esse `.exe`:
+
+- o atalho **Nex-Frame** aponta para `node.exe` + `start.mjs` (Node assinado);
+- o servidor sobe em segundo plano e abre o navegador;
+- para encerrar, use **Parar Nex-Frame** no menu Iniciar (ou `stop.mjs`).
+
+O `Setup.exe` baixado também não é assinado: o SmartScreen pode avisar uma vez. Para distribuir sem esse aviso, é necessário um certificado de assinatura de código.
+
+---
 
 ### Portátil
 
-Extraia o mesmo pacote e rode `payload\Nex-Frame.exe` (não instala nada). A instalação atual desta máquina está em `Nex-Frame-App\Nex-Frame.exe`.
+Extraia o mesmo pacote e rode `node start.mjs` na pasta extraída (ou `payload\start.mjs` com o Node). O `Nex-Frame.exe` portátil também existe, mas é o executável sem assinatura; prefira o atalho/Node para não ser barrado. A instalação atual desta máquina está em `Nex-Frame-App`.
 
 ### Direto do código
 
@@ -217,6 +229,8 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 framefix/
 ├── Nex-Frame.cmd          ← abra este
 ├── server.mjs            ← servidor local (sem dependências)
+├── start.mjs             ← atalho amigável ao Defender (Node)
+├── stop.mjs              ← para o servidor
 ├── bridge-core.mjs       ← Brief, MCP e render
 ├── mcp-server.mjs        ← MCP stdio (Claude/Antigravity)
 ├── bridge/               ← projetos publicados (fora do git)

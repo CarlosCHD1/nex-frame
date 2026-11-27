@@ -80,19 +80,59 @@ static class Program
         }
 
         string exe = Path.Combine(installDir, "Nex-Frame.exe");
+        string node = @"C:\Program Files\nodejs\node.exe";
+        if (!File.Exists(node)) node = Path.Combine(installDir, "runtime\\node.exe");
+        string startScript = Path.Combine(installDir, "start.mjs");
+        string stopScript = Path.Combine(installDir, "stop.mjs");
+        string iconFile = Path.Combine(installDir, "icon.ico");
+        bool useNode = File.Exists(node) && File.Exists(startScript);
+        string target = useNode ? node : exe;
+        string arguments = useNode ? "\"" + startScript + "\"" : "";
+        string iconLocation = useNode && File.Exists(iconFile) ? iconFile : exe + ",0";
+
         if (desktopShortcut)
         {
             CreateShortcut(
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Nex-Frame.lnk"),
-                exe);
+                target,
+                arguments,
+                installDir,
+                iconLocation);
         }
         CreateShortcut(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Nex-Frame.lnk"),
-            exe);
-        CreateShortcut(Path.Combine(installDir, "Nex-Frame.lnk"), exe);
+            target,
+            arguments,
+            installDir,
+            iconLocation);
+        CreateShortcut(Path.Combine(installDir, "Nex-Frame.lnk"), target, arguments, installDir, iconLocation);
+        if (useNode)
+        {
+            CreateShortcut(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Parar Nex-Frame.lnk"),
+                node,
+                "\"" + stopScript + "\"",
+                installDir,
+                iconLocation);
+        }
         WriteUninstall(exe);
 
-        if (openAfter) Process.Start(exe);
+        if (openAfter)
+        {
+            if (useNode)
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = node;
+                psi.Arguments = "\"" + startScript + "\"";
+                psi.WorkingDirectory = installDir;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            else
+            {
+                Process.Start(exe);
+            }
+        }
     }
 
     public static void WriteError(Exception ex)
@@ -136,6 +176,23 @@ static class Program
             }
         }
         catch { }
+        try
+        {
+            string stopScript = Path.Combine(installDir, "stop.mjs");
+            string node = Path.Combine(installDir, "runtime\\node.exe");
+            if (File.Exists(stopScript) && File.Exists(node))
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = node;
+                psi.Arguments = "\"" + stopScript + "\"";
+                psi.WorkingDirectory = installDir;
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                Process stop = Process.Start(psi);
+                if (stop != null) stop.WaitForExit(4000);
+            }
+        }
+        catch { }
     }
 
     static void CopyDirectory(string source, string target)
@@ -151,7 +208,7 @@ static class Program
         }
     }
 
-    static void CreateShortcut(string shortcutPath, string target)
+    static void CreateShortcut(string shortcutPath, string target, string arguments, string workingDir, string iconLocation)
     {
         try
         {
@@ -166,8 +223,12 @@ static class Program
                 new object[] { shortcutPath });
             Type shortcutType = shortcut.GetType();
             shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { target });
-            shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { installDir });
-            shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { target + ",0" });
+            if (!string.IsNullOrEmpty(arguments))
+            {
+                shortcutType.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut, new object[] { arguments });
+            }
+            shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workingDir });
+            shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconLocation });
             shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "Nex-Frame" });
             shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
         }

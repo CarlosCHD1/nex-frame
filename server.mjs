@@ -635,6 +635,15 @@ async function handle(req, res) {
     });
     return;
   }
+  if (pathname === '/api/shutdown' && req.method === 'POST') {
+    if (!isLoopback(req)) {
+      sendJson(res, 403, { ok: false, error: 'Somente local' });
+      return;
+    }
+    sendJson(res, 200, { ok: true });
+    setTimeout(() => process.exit(0), 80);
+    return;
+  }
   if (pathname === '/api/publish' && req.method === 'POST') {
     await handlePublish(req, res);
     return;

@@ -16,6 +16,9 @@ New-Item -ItemType Directory -Force -Path (Join-Path $payload 'exports') | Out-N
 Copy-Item (Join-Path $root 'server.mjs') $payload
 Copy-Item (Join-Path $root 'bridge-core.mjs') $payload
 Copy-Item (Join-Path $root 'mcp-server.mjs') $payload
+Copy-Item (Join-Path $root 'start.mjs') $payload
+Copy-Item (Join-Path $root 'stop.mjs') $payload
+Copy-Item $icon (Join-Path $payload 'icon.ico')
 Copy-Item (Join-Path $root 'Nex-Frame.cmd') $payload
 Copy-Item (Join-Path $root 'README.md') $payload
 Copy-Item (Join-Path $root 'public') $payload -Recurse
