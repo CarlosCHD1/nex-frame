@@ -115,7 +115,7 @@ static class Program
                 installDir,
                 iconLocation);
         }
-        WriteUninstall(exe);
+        WriteUninstall(iconLocation);
 
         if (openAfter)
         {
@@ -235,7 +235,7 @@ static class Program
         catch { }
     }
 
-    static void WriteUninstall(string exe)
+    static void WriteUninstall(string iconLocation)
     {
         try
         {
@@ -246,7 +246,7 @@ static class Program
                 key.SetValue("DisplayVersion", AppVersion);
                 key.SetValue("Publisher", "Nexbrand");
                 key.SetValue("InstallLocation", installDir);
-                key.SetValue("DisplayIcon", exe + ",0");
+                key.SetValue("DisplayIcon", iconLocation);
                 key.SetValue("UninstallString", "\"" + Path.Combine(installDir, "Desinstalar.exe") + "\"");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);

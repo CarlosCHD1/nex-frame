@@ -28,17 +28,16 @@ Copy-Item $node (Join-Path $payload 'runtime\node.exe')
 $winforms = Join-Path $fw 'System.Windows.Forms.dll'
 $drawing = Join-Path $fw 'System.Drawing.dll'
 
-$launcherArgs = @(
-  '/nologo',
-  '/target:winexe',
-  ('/out:' + (Join-Path $payload 'Nex-Frame.exe')),
-  ('/win32icon:' + $icon),
-  ('/r:' + $winforms),
-  ('/r:' + $drawing),
-  (Join-Path $PSScriptRoot 'Launcher.cs')
-)
-& $csc @launcherArgs
-if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o launcher.' }
+$codeSign = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
+  Where-Object { $_.Subject -like '*Nexbrand*' } |
+  Sort-Object NotAfter -Descending |
+  Select-Object -First 1
+
+function Sign-NexFile($file) {
+  if (-not $codeSign -or -not (Test-Path $file)) { return }
+  Set-AuthenticodeSignature -FilePath $file -Certificate $codeSign -HashAlgorithm SHA256 | Out-Null
+  "Assinado: $file"
+}
 
 $uninstallerArgs = @(
   '/nologo',
@@ -51,6 +50,8 @@ $uninstallerArgs = @(
 )
 & $csc @uninstallerArgs
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o desinstalador.' }
+
+Sign-NexFile (Join-Path $payload 'Desinstalar.exe')
 
 New-Item -ItemType Directory -Force -Path $setupDir | Out-Null
 Copy-Item $payload (Join-Path $setupDir 'payload') -Recurse
@@ -66,6 +67,8 @@ $setupArgs = @(
 )
 & $csc @setupArgs
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o instalador.' }
+
+Sign-NexFile (Join-Path $setupDir 'Setup.exe')
 
 $zip = Join-Path $dist 'Nex-Frame-Setup.zip'
 Compress-Archive -Path (Join-Path $setupDir '*') -DestinationPath $zip -CompressionLevel Optimal -Force

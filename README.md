@@ -23,13 +23,14 @@ A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o a
 
 ### Se o Windows Defender barrar
 
-O `Nex-Frame.exe` antigo é um executável sem assinatura digital; o Windows Defender, o SmartScreen ou o Smart App Control podem bloqueá-lo. O atalho novo do Nex-Frame foi feito justamente para não usar esse `.exe`:
+O launcher antigo (`Nex-Frame.exe`) foi **removido do pacote e da pasta do app**; o Windows não tem mais esse executável para barrar. O atalho **Nex-Frame** usa `node.exe` + `start.mjs` (Node assinado):
 
-- o atalho **Nex-Frame** aponta para `node.exe` + `start.mjs` (Node assinado);
 - o servidor sobe em segundo plano e abre o navegador;
 - para encerrar, use **Parar Nex-Frame** no menu Iniciar (ou `stop.mjs`).
 
-O `Setup.exe` baixado também não é assinado: o SmartScreen pode avisar uma vez. Para distribuir sem esse aviso, é necessário um certificado de assinatura de código.
+O `Setup.exe` e o `Desinstalar.exe` são assinados com o certificado local **Nexbrand**, confiado neste PC (Root/Trusted Publisher do usuário). A assinatura é **self-signed**: neste PC é válida, mas em outro PC o SmartScreen pode avisar. Para distribuir sem aviso, é necessário um certificado de **CA de assinatura de código** (OV/EV) ou Azure Trusted Signing.
+
+O certificado local e a senha do PFX ficam em `Nex-Frame-App\_certificado`.
 
 ---
 
