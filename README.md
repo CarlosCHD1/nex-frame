@@ -141,6 +141,55 @@ O ChatGPT só aceita conector remoto por HTTPS com OAuth. Isso exige um gateway 
 
 ---
 
+## Storyboard
+
+A aba **Storyboard**, ao lado de **Frame**, monta a prévia do vídeo antes da edição:
+
+1. Escolha o vídeo; o app extrai os takes reais.
+2. Suba **1–3 imagens de estilo**.
+3. Gere o **plano de takes**, os **sketches** e o **estilo** — pelo modo automático (chave OpenAI) ou pelo chat/MCP.
+4. Edite, regenere ou suba a imagem de cada quadro; baixe a **folha do storyboard**.
+
+### Automático (chave OpenAI)
+
+O modo automático roda no app e usa a **sua chave OpenAI**, guardada só neste PC em `settings.json` (fora do Git):
+
+1. **Plano**: `gpt-4o-mini` lê os frames reais + o seu pedido e propõe os takes.
+2. **Sketches**: `gpt-image-1` desenha cada take a lápis/P&B.
+3. **Aplicar estilo**: o modelo refaz cada sketch com as suas imagens de estilo.
+
+Padrão: 4 quadros, qualidade `low`, ~US$ 0,12–0,20 por storyboard (sketch + estilo). Dá para 8 quadros ou qualidade maior; o app mostra a estimativa e não regera o que você já aprovou. A chave pode ser trocada/removida em **Storyboard → Configurações**.
+
+O pipeline foi validado com um mock da OpenAI; a chamada real depende da sua chave e dos modelos disponíveis na sua conta.
+
+### Chat/MCP (sem chave)
+
+Sem chave, o app não gera imagem: quem gera é o chat.
+
+- **Claude Code / Antigravity**: leem o Brief pelo MCP local, propõem o plano e adicionam as imagens nos quadros.
+- **ChatGPT / Gemini**: copie o pedido de cada quadro, anexe o frame real + as referências de estilo, gere no chat e suba a imagem no app. O conector remoto automático do ChatGPT/Gemini fica para a fase de nuvem/túnel.
+
+### Estilo e folha
+
+- As imagens de estilo valem para todos os quadros; cada quadro guarda **real**, **sketch** e **styled**.
+- A **folha** baixa um PNG com a grade dos quadros, como um storyboard de produção.
+
+### MCP do Storyboard
+
+No mesmo servidor MCP do editor:
+
+- `storyboard_list_projects`, `storyboard_get_brief`
+- `storyboard_set_plan`, `storyboard_add_frame`, `storyboard_update_frame`
+- `storyboard_get_frame` (imagem + caminho + SHA-256), `storyboard_get_style`
+- `storyboard_auto_plan`, `storyboard_auto_sketches`, `storyboard_auto_style` (usam a chave configurada)
+- `storyboard_cost`
+
+### Limites
+
+O app não gera imagem de graça: ou usa a sua chave OpenAI, ou o chat gera no modo MCP/manual. ChatGPT/Gemini locais não conectam no MCP local; Claude/Antigravity sim. Imagens geradas precisam de revisão e direitos de uso; o storyboard é pré-visualização, não o vídeo final.
+
+---
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -229,6 +278,9 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 - Codecs fora do padrão (HEVC/H.265 em alguns casos, ProRes) podem não abrir no Chrome. Converta para MP4/H.264.
 - No celular em HTTP, o microfone do app não abre; use o microfone do teclado.
 - A pasta `exports` fica dentro da pasta `framefix`. Não mova o `Nex-Frame.cmd` para longe dela sem mover a pasta toda.
+- O **Storyboard automático** usa a sua chave OpenAI e cobra por imagem gerada; a estimativa aparece no app. Sem chave, use o chat/MCP.
+- **ChatGPT/Gemini locais** não conectam no MCP local; use **Claude/Antigravity** ou copie o pedido e suba a imagem. O conector remoto automático é a fase de nuvem.
+- As imagens do storyboard são **pré-visualização**; revise e confirme os direitos antes de usar no vídeo final.
 
 ---
 
@@ -241,12 +293,17 @@ framefix/
 ├── start.mjs             ← atalho amigável ao Defender (Node)
 ├── stop.mjs              ← para o servidor
 ├── bridge-core.mjs       ← Brief, MCP e render
+├── storyboard-core.mjs   ← Storyboard, MCP e OpenAI
 ├── mcp-server.mjs        ← MCP stdio (Claude/Antigravity)
 ├── bridge/               ← projetos publicados (fora do git)
+├── bridge/storyboards/   ← storyboards publicados (fora do git)
+├── settings.json         ← chave OpenAI local (fora do git)
 ├── public/
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js
+│   ├── storyboard.js
+│   ├── storyboard.css
 │   ├── manifest.webmanifest
 │   ├── logo.png
 │   ├── icon-64.png

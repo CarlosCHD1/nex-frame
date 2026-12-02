@@ -12,6 +12,20 @@ import { mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  listStoryboards,
+  readStoryboard,
+  setStoryboardPlan,
+  addStoryboardFrame,
+  updateStoryboardFrame,
+  getStoryboardFrame,
+  getStoryboardStyle,
+  autoPlan,
+  autoSketches,
+  autoStyle,
+  storyboardCost,
+} from './storyboard-core.mjs';
+
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const BRIDGE_DIR = path.join(ROOT, 'bridge');
 const TOKEN_FILE = path.join(BRIDGE_DIR, '.mcp-token');
@@ -529,6 +543,153 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'storyboard_list_projects',
+    description: 'Lista os storyboards publicados no Nex-Frame (video, quadros, estilos).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'storyboard_get_brief',
+    description: 'Le o Brief do storyboard: video, estilos e cada quadro com frame real, sketch, styled, prompt e caminhos/hashes.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_set_plan',
+    description: 'Define/atualiza o plano de takes do storyboard (label, start, end, prompt/visual, note). Preserva as imagens existentes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        frames: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'number' },
+              label: { type: 'string' },
+              start: { type: 'number' },
+              end: { type: 'number' },
+              visual: { type: 'string' },
+              prompt: { type: 'string' },
+              note: { type: 'string' },
+            },
+            additionalProperties: true,
+          },
+        },
+      },
+      required: ['projectId', 'frames'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_add_frame',
+    description: 'Adiciona ou substitui a imagem de um quadro (sketch, styled ou real). Aceita imageBase64/data URL ou imagePath local.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        frameId: { type: 'string' },
+        index: { type: 'number' },
+        kind: { type: 'string', enum: ['sketch', 'styled', 'real'] },
+        imageBase64: { type: 'string' },
+        imagePath: { type: 'string' },
+        prompt: { type: 'string' },
+        note: { type: 'string' },
+        label: { type: 'string' },
+        start: { type: 'number' },
+        end: { type: 'number' },
+      },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_update_frame',
+    description: 'Atualiza texto/prompt/tempo de um quadro do storyboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        frameId: { type: 'string' },
+        prompt: { type: 'string' },
+        note: { type: 'string' },
+        label: { type: 'string' },
+        start: { type: 'number' },
+        end: { type: 'number' },
+        active: { type: 'string', enum: ['real', 'sketch', 'styled'] },
+      },
+      required: ['projectId', 'frameId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_get_frame',
+    description: 'Retorna a imagem de um quadro (real/sketch/styled) com caminho e SHA-256.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        frameId: { type: 'string' },
+        kind: { type: 'string', enum: ['real', 'sketch', 'styled'] },
+      },
+      required: ['projectId', 'frameId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_get_style',
+    description: 'Retorna as imagens de referencia de estilo do storyboard.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_auto_plan',
+    description: 'Modo automatico: usa a chave OpenAI configurada no app para propor os takes a partir dos frames reais.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' }, count: { type: 'number' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_auto_sketches',
+    description: 'Modo automatico: gera os sketches a lapis de cada quadro usando a chave OpenAI configurada.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' }, count: { type: 'number' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_auto_style',
+    description: 'Modo automatico: refaz os sketches no estilo das imagens de referencia usando a chave OpenAI configurada.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' }, count: { type: 'number' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'storyboard_cost',
+    description: 'Estimativa de custo do storyboard automatico em USD.',
+    inputSchema: {
+      type: 'object',
+      properties: { frames: { type: 'number' }, quality: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function textContent(text) {
@@ -630,6 +791,94 @@ async function callTool(name, args) {
     return toolResult(JSON.stringify({ ok: true, ...result }, null, 2));
   }
 
+  if (name === 'storyboard_list_projects') {
+    return toolResult(JSON.stringify({ projects: await listStoryboards() }, null, 2));
+  }
+
+  if (name === 'storyboard_get_brief') {
+    const brief = await readStoryboard(args?.projectId);
+    if (!brief) return toolResult('Storyboard nao encontrado. Use storyboard_list_projects.', true);
+    return toolResult(JSON.stringify(brief, null, 2));
+  }
+
+  if (name === 'storyboard_set_plan') {
+    const brief = await setStoryboardPlan(args?.projectId, args?.frames || []);
+    return toolResult(JSON.stringify({ ok: true, brief }, null, 2));
+  }
+
+  if (name === 'storyboard_add_frame') {
+    const result = await addStoryboardFrame(args?.projectId, args || {});
+    return toolResult(
+      JSON.stringify(
+        {
+          ok: true,
+          frame: result.frame,
+          brief: result.brief,
+          note: 'Imagem salva no quadro. O app atualiza ao clicar em Atualizar.',
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  if (name === 'storyboard_update_frame') {
+    const result = await updateStoryboardFrame(args?.projectId, args || {});
+    return toolResult(JSON.stringify({ ok: true, frame: result.frame }, null, 2));
+  }
+
+  if (name === 'storyboard_get_frame') {
+    const result = await getStoryboardFrame(args?.projectId, args?.frameId, args?.kind);
+    return {
+      content: [
+        textContent(
+          `Quadro ${result.frame.index} — ${result.frame.label} — ${result.frame.start || 0}s a ${result.frame.end || 0}s.\n` +
+            `kind: ${result.kind}\n` +
+            `framePath: ${result.asset.path}\n` +
+            `frameSha256: ${result.asset.sha256}\n` +
+            `frameUrl: ${result.asset.url}\n` +
+            'A imagem segue abaixo; use esta imagem, nao procure arquivos pelo nome.',
+        ),
+        { type: 'image', data: result.data.toString('base64'), mimeType: 'image/png' },
+      ],
+      isError: false,
+    };
+  }
+
+  if (name === 'storyboard_get_style') {
+    const result = await getStoryboardStyle(args?.projectId);
+    const content = [
+      textContent(
+        `Estilos do storyboard ${result.brief.projectId}: ${result.images.length} imagem(ns).\n` +
+          result.images.map((item) => `- ${item.style.name}: ${item.style.image.path}`).join('\n') +
+          '\nUse estas imagens como referencia de estilo para refazer os quadros.',
+      ),
+    ];
+    for (const item of result.images) {
+      content.push({ type: 'image', data: item.data.toString('base64'), mimeType: 'image/png' });
+    }
+    return { content, isError: false };
+  }
+
+  if (name === 'storyboard_auto_plan') {
+    const result = await autoPlan(args?.projectId, args || {});
+    return toolResult(JSON.stringify({ ok: true, count: result.count, plan: result.plan, brief: result.brief }, null, 2));
+  }
+
+  if (name === 'storyboard_auto_sketches') {
+    const result = await autoSketches(args?.projectId, args || {});
+    return toolResult(JSON.stringify({ ok: true, done: result.done, brief: result.brief }, null, 2));
+  }
+
+  if (name === 'storyboard_auto_style') {
+    const result = await autoStyle(args?.projectId, args || {});
+    return toolResult(JSON.stringify({ ok: true, done: result.done, brief: result.brief }, null, 2));
+  }
+
+  if (name === 'storyboard_cost') {
+    return toolResult(JSON.stringify(storyboardCost(args?.frames, args?.quality), null, 2));
+  }
+
   return toolResult(`Ferramenta desconhecida: ${name}`, true);
 }
 
@@ -649,7 +898,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge. Leia o Brief antes de propor qualquer edicao. O campo video.sha256 identifica o video correto; confira antes de aplicar. Cada ponto tem framePath, frameSha256 e frameUrl: para ver a imagem, chame nexframe_get_frame com o pointId; nao tente localizar arquivos no disco pelo nome. Use nexframe_save_edit_plan para registrar o plano e nexframe_render_audio para renderizar a trilha.',
+            'Nex-Frame Bridge (editor + storyboard). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Para o editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; use nexframe_save_edit_plan e nexframe_render_audio. Para o storyboard: storyboard_list_projects, storyboard_get_brief, storyboard_set_plan (takes), storyboard_add_frame (imagem do sketch/styled), storyboard_get_style; para ver o quadro use storyboard_get_frame com frameId. Se o app tiver chave OpenAI configurada, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o plano e peca as imagens no chat.',
         },
       };
     }

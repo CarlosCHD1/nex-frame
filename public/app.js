@@ -3199,6 +3199,8 @@
         return;
       }
 
+      if (document.body.classList.contains('view-storyboard')) return;
+
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !els.panelBody.hidden) {
         event.preventDefault();
         saveFeedback();

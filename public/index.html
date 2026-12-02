@@ -10,6 +10,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#F6F3ED">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="storyboard.css">
 </head>
 <body>
 
@@ -53,6 +54,10 @@
     <span class="brand-divider" aria-hidden="true"></span>
     <span class="brand-tag">Feedback visual para vídeos com IA</span>
   </a>
+  <nav class="view-tabs" aria-label="Seções do Nex-Frame">
+    <button class="view-tab is-active" id="frameTab" type="button">Frame</button>
+    <button class="view-tab" id="storyboardTab" type="button">Storyboard</button>
+  </nav>
   <div class="topbar-actions">
     <button class="btn btn-quiet" id="bridgeBtn" type="button" title="Conectar IA (Brief e MCP)">
       <svg class="icon"><use href="#i-spark"/></svg><span>IA</span>
@@ -73,6 +78,7 @@
   </div>
 </header>
 
+<div id="frameView">
 <main class="workspace">
   <section class="panel player-panel">
     <div class="player-wrap" id="playerWrap">
@@ -250,6 +256,100 @@
 </section>
 
 <footer class="app-foot">Nex-Frame · Seus vídeos, frames e feedbacks ficam só neste computador.</footer>
+</div>
+
+<section class="sb" id="storyboardView" hidden>
+  <header class="sb-head">
+    <div class="sb-title">
+      <h2>Storyboard</h2>
+      <p>Do frame real ao sketch, e do sketch ao seu estilo — antes de editar o vídeo.</p>
+    </div>
+    <div class="sb-head-actions">
+      <button class="btn btn-quiet" id="sbVideoBtn" type="button">
+        <svg class="icon"><use href="#i-folder"/></svg> Escolher vídeo
+      </button>
+      <button class="btn btn-quiet" id="sbSettingsBtn" type="button">
+        <svg class="icon"><use href="#i-spark"/></svg> Configurações
+      </button>
+      <button class="btn btn-outline" id="sbPublishBtn" type="button" disabled>Publicar para IA</button>
+      <button class="btn btn-primary" id="sbAutoBtn" type="button" disabled>Gerar automático</button>
+    </div>
+  </header>
+
+  <div class="sb-empty" id="sbEmpty">
+    <span class="pe-illustration"><svg class="icon"><use href="#i-film"/></svg></span>
+    <h3>Escolha um vídeo para montar o storyboard</h3>
+    <p>O app extrai os takes reais. Você gera os sketches pelo chat/MCP ou pelo modo automático com a sua chave OpenAI; depois aplica o estilo das suas referências.</p>
+    <button class="btn btn-primary" id="sbChooseBtn" type="button">Escolher vídeo</button>
+  </div>
+
+  <div class="sb-body" id="sbBody" hidden>
+    <aside class="sb-side">
+      <div class="sb-side-head">
+        <h3>Estilo</h3>
+        <span>até 3 imagens</span>
+      </div>
+      <div class="sb-styles" id="sbStyles"></div>
+      <button class="btn btn-outline btn-sm sb-style-add" id="sbStyleBtn" type="button">
+        <svg class="icon"><use href="#i-upload"/></svg> Adicionar referência
+      </button>
+      <input id="sbStyleInput" type="file" accept="image/*" multiple hidden>
+
+      <div class="sb-fields">
+        <label>Quadros
+          <input id="sbShots" type="number" min="1" max="8" step="1" value="4">
+        </label>
+        <label>Formato
+          <select id="sbAspect">
+            <option value="9:16">9:16</option>
+            <option value="16:9">16:9</option>
+            <option value="1:1">1:1</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="sb-direction">Pedido / direção
+        <textarea id="sbDirection" rows="4" placeholder="Ex.: manhã, câmera na mão, clima documental; manter o casal em todos os takes."></textarea>
+      </label>
+
+      <div class="sb-auto">
+        <div class="sb-auto-head">
+          <h3>Automático</h3>
+          <span id="sbKeyPill">sem chave</span>
+        </div>
+        <p class="sb-auto-status" id="sbAutoStatus">Configure a chave OpenAI para gerar direto no app.</p>
+        <div class="sb-auto-steps">
+          <button class="sb-step" id="sbPlanBtn" type="button">1. Plano</button>
+          <button class="sb-step" id="sbSketchBtn" type="button">2. Sketches</button>
+          <button class="sb-step" id="sbStyleApplyBtn" type="button">3. Aplicar estilo</button>
+        </div>
+        <p class="sb-cost" id="sbCost"></p>
+      </div>
+
+      <div class="sb-mcp">
+        <button class="link-btn" id="sbMcpBtn" type="button">Copiar conexão MCP</button>
+        <button class="link-btn" id="sbRefreshBtn" type="button">Atualizar do MCP</button>
+      </div>
+    </aside>
+
+    <div class="sb-main">
+      <div class="sb-toolbar">
+        <button class="btn btn-quiet btn-sm" id="sbSampleBtn" type="button">Regerar frames reais</button>
+        <span class="sb-status" id="sbStatus"></span>
+      </div>
+      <div class="sb-grid" id="sbGrid"></div>
+      <div class="sb-sheet-actions">
+        <button class="btn btn-outline" id="sbSheetBtn" type="button">
+          <svg class="icon"><use href="#i-download"/></svg> Baixar folha do storyboard
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <input id="sbVideoInput" type="file" accept="video/*" hidden>
+  <video id="sbVideo" hidden playsinline preload="metadata"></video>
+  <canvas id="sbCanvas" hidden></canvas>
+</section>
 
 <div class="lightbox" id="lightbox" hidden>
   <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Fechar">
@@ -422,10 +522,88 @@
   </div>
 </div>
 
+<div class="modal" id="sbSettingsModal" hidden>
+  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="sbSettingsTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
+    <h3 id="sbSettingsTitle">OpenAI — modo automático</h3>
+    <p class="modal-sub">A chave fica somente neste PC, em <code>settings.json</code>. Sem chave, o storyboard continua funcionando pelo chat/MCP.</p>
+    <label class="sb-field">API key
+      <input id="sbKey" type="password" autocomplete="off" placeholder="sk-...">
+    </label>
+    <p class="sb-key-status" id="sbKeyStatus">carregando…</p>
+    <label class="sb-field">Base URL (avançado)
+      <input id="sbBaseUrl" type="text">
+    </label>
+    <div class="sb-two">
+      <label class="sb-field">Modelo do plano
+        <input id="sbPlanModel" type="text">
+      </label>
+      <label class="sb-field">Modelo de imagem
+        <input id="sbImageModel" type="text">
+      </label>
+    </div>
+    <div class="sb-two">
+      <label class="sb-field">Qualidade
+        <select id="sbQuality">
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+        </select>
+      </label>
+      <label class="sb-field">Quadros
+        <input id="sbSettingsFrames" type="number" min="1" max="8" step="1">
+      </label>
+    </div>
+    <p class="sb-cost" id="sbSettingsCost"></p>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="sbCloseSettings" type="button">Fechar</button>
+      <button class="btn btn-outline" id="sbTestKey" type="button">Testar</button>
+      <button class="btn btn-primary" id="sbSaveSettings" type="button">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="sbDetailModal" hidden>
+  <div class="modal-card modal-card--sb-detail" role="dialog" aria-modal="true" aria-labelledby="sbDetailTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-pen"/></svg></span>
+    <h3 id="sbDetailTitle">Quadro</h3>
+    <p class="modal-sub" id="sbDetailMeta"></p>
+    <div class="sb-detail">
+      <div class="sb-detail-image">
+        <img id="sbDetailImage" alt="Quadro do storyboard">
+      </div>
+      <div class="sb-detail-form">
+        <div class="sb-kind-tabs" id="sbKindTabs">
+          <button type="button" data-kind="real">Real</button>
+          <button type="button" data-kind="sketch">Sketch</button>
+          <button type="button" data-kind="styled">Estilo</button>
+        </div>
+        <label class="sb-field">Prompt do quadro
+          <textarea id="sbDetailPrompt" rows="4" placeholder="Descrição visual, enquadramento, ação..."></textarea>
+        </label>
+        <label class="sb-field">Observação
+          <textarea id="sbDetailNote" rows="3" placeholder="O que você quer mudar ou manter neste take?"></textarea>
+        </label>
+        <div class="sb-detail-actions">
+          <button class="btn btn-outline btn-sm" id="sbCopyFramePrompt" type="button">Copiar pedido</button>
+          <button class="btn btn-quiet btn-sm" id="sbUploadFrame" type="button">Subir imagem</button>
+          <button class="btn btn-quiet btn-sm sb-danger" id="sbDeleteFrame" type="button">Excluir</button>
+          <input id="sbFrameInput" type="file" accept="image/*" hidden>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="sbCloseDetail" type="button">Fechar</button>
+      <button class="btn btn-primary" id="sbSaveFrame" type="button">Salvar quadro</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
 <input type="file" id="videoInput" accept="video/*" hidden>
 
 <script src="app.js" defer></script>
+<script src="storyboard.js" defer></script>
 </body>
 </html>

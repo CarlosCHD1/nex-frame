@@ -28,6 +28,22 @@ import {
   mcpInfo,
   BRIDGE_DIR,
 } from './bridge-core.mjs';
+import {
+  ensureStoryboards,
+  publishStoryboard,
+  readStoryboard,
+  listStoryboards,
+  setStoryboardPlan,
+  addStoryboardFrame,
+  updateStoryboardFrame,
+  autoPlan,
+  autoSketches,
+  autoStyle,
+  publicSettings,
+  saveSettings,
+  testOpenAI,
+  storyboardCost,
+} from './storyboard-core.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -597,6 +613,56 @@ async function handleRender(req, res) {
   sendJson(res, 200, { ok: true, ...result });
 }
 
+async function readJsonBody(req) {
+  const raw = await readBody(req);
+  try {
+    return JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw Object.assign(new Error('JSON invalido'), { status: 400 });
+  }
+}
+
+async function handleStoryboardPublish(req, res) {
+  const payload = await readJsonBody(req);
+  const result = await publishStoryboard(payload);
+  sendJson(res, 200, {
+    ok: true,
+    projectId: result.brief.projectId,
+    dir: result.dir,
+    brief: result.brief,
+  });
+}
+
+async function handleStoryboardAuto(req, res, kind) {
+  const payload = await readJsonBody(req);
+  let result;
+  if (kind === 'plan') result = await autoPlan(payload.projectId, payload);
+  else if (kind === 'sketches') result = await autoSketches(payload.projectId, payload);
+  else if (kind === 'style') result = await autoStyle(payload.projectId, payload);
+  else throw Object.assign(new Error('Acao automatica invalida'), { status: 400 });
+  sendJson(res, 200, { ok: true, ...result });
+}
+
+async function handleSettings(req, res, url) {
+  if (url.pathname === '/api/settings/openai/test' && req.method === 'POST') {
+    const result = await testOpenAI();
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (req.method === 'GET') {
+    sendJson(res, 200, { ok: true, ...(await publicSettings()) });
+    return;
+  }
+  if (req.method === 'POST') {
+    const payload = await readJsonBody(req);
+    await saveSettings(payload);
+    sendJson(res, 200, { ok: true, ...(await publicSettings()) });
+    return;
+  }
+  res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Metodo nao permitido');
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
@@ -670,6 +736,55 @@ async function handle(req, res) {
     sendJson(res, 200, { ok: true, projects: await listProjects() });
     return;
   }
+  if (pathname === '/api/storyboard/publish' && req.method === 'POST') {
+    await handleStoryboardPublish(req, res);
+    return;
+  }
+  if (pathname === '/api/storyboard/brief' && req.method === 'GET') {
+    const brief = await readStoryboard(url.searchParams.get('project'));
+    if (brief) sendJson(res, 200, { ok: true, brief, dir: path.join(BRIDGE_DIR, 'storyboards', brief.projectId) });
+    else sendJson(res, 404, { ok: false, error: 'Storyboard nao encontrado' });
+    return;
+  }
+  if (pathname === '/api/storyboard/list' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, projects: await listStoryboards() });
+    return;
+  }
+  if (pathname === '/api/storyboard/update-frame' && req.method === 'POST') {
+    const payload = await readJsonBody(req);
+    const result = await updateStoryboardFrame(payload.projectId, payload);
+    sendJson(res, 200, { ok: true, frame: result.frame });
+    return;
+  }
+  if (pathname === '/api/storyboard/add-frame' && req.method === 'POST') {
+    const payload = await readJsonBody(req);
+    const result = await addStoryboardFrame(payload.projectId, payload);
+    sendJson(res, 200, { ok: true, frame: result.frame, brief: result.brief });
+    return;
+  }
+  if (pathname === '/api/storyboard/auto/plan' && req.method === 'POST') {
+    await handleStoryboardAuto(req, res, 'plan');
+    return;
+  }
+  if (pathname === '/api/storyboard/auto/sketches' && req.method === 'POST') {
+    await handleStoryboardAuto(req, res, 'sketches');
+    return;
+  }
+  if (pathname === '/api/storyboard/auto/style' && req.method === 'POST') {
+    await handleStoryboardAuto(req, res, 'style');
+    return;
+  }
+  if (pathname === '/api/storyboard/cost' && req.method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      ...storyboardCost(url.searchParams.get('frames'), url.searchParams.get('quality') || 'low'),
+    });
+    return;
+  }
+  if (pathname === '/api/settings' || pathname === '/api/settings/openai/test') {
+    await handleSettings(req, res, url);
+    return;
+  }
   if (pathname === '/mcp' && req.method === 'POST') {
     await handleMcp(req, res);
     return;
@@ -711,7 +826,7 @@ function start(port, tries = 25) {
     const server = createServer((req, res) => {
       handle(req, res).catch((error) => {
         const status = error?.status || 500;
-        if (!res.headersSent) sendJson(res, status, { ok: false, error: error.message });
+        if (!res.headersSent) sendJson(res, status, { ok: false, error: error.message, code: error.code || '' });
         else res.end();
       });
     });
@@ -728,6 +843,7 @@ function start(port, tries = 25) {
 
 await mkdir(EXPORTS_DIR, { recursive: true });
 await ensureBridge();
+await ensureStoryboards();
 const { port } = await start(START_PORT);
 listeningPort = port;
 const url = `http://127.0.0.1:${port}`;

@@ -1,5 +1,6 @@
 exports/
 bridge/
+settings.json
 .tmp-bridge-test/
 .tmp-ai-test/
 .shots/
