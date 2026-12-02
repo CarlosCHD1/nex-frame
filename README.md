@@ -158,7 +158,7 @@ Formato padrão: **9:16**, para Reels, TikTok e Instagram.
 O modo automático roda no app e usa a **sua chave OpenAI**, guardada só neste PC em `settings.json` (fora do Git):
 
 1. Ao subir um vídeo novo, o app **chama o plano sozinho**: `gpt-4o-mini` lê os frames reais (~5 s) + a sua direção e escreve o roteiro social.
-2. **Sketches**: `gpt-image-1` desenha cada quadro a lápis/P&B.
+2. **Sketches**: `gpt-image-2` desenha cada quadro a lápis/P&B.
 3. **Aplicar estilo**: o modelo refaz cada sketch com as suas imagens de estilo.
 
 O plano custa centavos. As imagens custam por unidade: 3 quadros ≈ US$ 0,10; 12 ≈ US$ 0,38; 15 ≈ US$ 0,48 (sketch + estilo, low). O app mostra a estimativa, usa 4/8/15 conforme a duração e não regera o que você já aprovou. A chave pode ser trocada/removida em **Storyboard → Configurações**.

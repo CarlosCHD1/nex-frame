@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = {
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',
     planModel: 'gpt-4o-mini',
-    imageModel: 'gpt-image-1',
+    imageModel: 'gpt-image-2',
     quality: 'low',
     frames: 4,
     size: '1024x1536',
@@ -444,7 +444,13 @@ async function openAiFetch(settings, route, options = {}) {
 export async function testOpenAI() {
   const settings = await readSettings();
   const data = await openAiFetch(settings, '/models');
-  return { ok: true, models: Array.isArray(data.data) ? data.data.length : 0 };
+  const ids = (Array.isArray(data.data) ? data.data : []).map((model) => model.id);
+  return {
+    ok: true,
+    models: ids.length,
+    ids,
+    imageModels: ids.filter((id) => /image|dall-e|imagen/i.test(id)),
+  };
 }
 
 function imageMime(buffer) {

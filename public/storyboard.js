@@ -921,7 +921,7 @@
     els.key.placeholder = state.openai?.configured ? 'configurada — deixe em branco para manter' : 'sk-...';
     els.baseUrl.value = state.openai?.baseUrl || 'https://api.openai.com/v1';
     els.planModel.value = state.openai?.planModel || 'gpt-4o-mini';
-    els.imageModel.value = state.openai?.imageModel || 'gpt-image-1';
+    els.imageModel.value = state.openai?.imageModel || 'gpt-image-2';
     els.quality.value = state.openai?.quality || 'low';
     els.settingsFrames.value = String(state.openai?.frames || state.settings.shots || cadenceFor(state.duration));
     els.keyStatus.textContent = state.openai?.configured
@@ -937,7 +937,7 @@
     const openai = {
       baseUrl: els.baseUrl.value.trim() || 'https://api.openai.com/v1',
       planModel: els.planModel.value.trim() || 'gpt-4o-mini',
-      imageModel: els.imageModel.value.trim() || 'gpt-image-1',
+      imageModel: els.imageModel.value.trim() || 'gpt-image-2',
       quality: els.quality.value,
       frames: clamp(Number(els.settingsFrames.value) || cadenceFor(state.duration), 1, 30),
       size: state.settings.aspect === '16:9' ? '1536x1024' : state.settings.aspect === '1:1' ? '1024x1024' : '1024x1536',
@@ -968,7 +968,9 @@
       const response = await fetch('/api/settings/openai/test', { method: 'POST' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      els.keyStatus.textContent = `Chave válida (${data.models || 0} modelos disponíveis).`;
+      const models = Array.isArray(data.ids) ? data.ids : [];
+      const imageModels = Array.isArray(data.imageModels) ? data.imageModels : [];
+      els.keyStatus.textContent = `Chave válida (${data.models || models.length} modelos). Imagem: ${imageModels.join(', ') || 'nenhum modelo de imagem listado'}.`;
       els.keyStatus.className = 'sb-key-status is-ok';
       await loadSettings();
     } catch (error) {
