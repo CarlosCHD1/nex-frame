@@ -1707,6 +1707,19 @@ a.btn { text-decoration: none; }
 
 .audio-hint { color: var(--muted); font-size: 11.5px; margin: 10px 0 0; line-height: 1.45; }
 
+.ai-access-hint {
+  margin: 14px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .03);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ai-access-hint b { color: var(--text); }
+
 @media (max-width: 700px) {
   .audio-sliders { grid-template-columns: 1fr; }
   .bridge-actions .btn { flex-basis: 100%; }

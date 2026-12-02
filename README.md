@@ -114,11 +114,13 @@ O Nex-Frame copia a configuração pronta, com o caminho do Node e do `mcp-serve
 Ferramentas expostas:
 
 - `nexframe_list_projects` — lista os projetos publicados.
-- `nexframe_get_brief` — lê o Brief completo.
-- `nexframe_get_frame` — devolve a imagem anotada de um ponto.
+- `nexframe_get_brief` — lê o Brief completo; cada ponto tem `frame`, `framePath`, `frameSha256` e `frameUrl`.
+- `nexframe_get_frame` — devolve a imagem anotada de um ponto **junto com o caminho e o SHA-256 do frame**.
 - `nexframe_get_video` — caminho, URL e SHA-256 do vídeo.
 - `nexframe_save_edit_plan` — salva o plano de edição (EDL/JSON) da IA.
 - `nexframe_render_audio` — renderiza a trilha sobre o vídeo e devolve o MP4.
+
+**Sem adivinhar:** o agente chama `nexframe_get_frame` com o `pointId`; recebe a imagem e o hash. O Brief traz o `framePath` absoluto, o SHA-256 do frame e o SHA-256 do vídeo. O agente não precisa procurar arquivos pelo nome.
 
 **O que a IA consegue fazer sozinha:** ler o Brief, ver os frames, propor o plano e salvar. O Nex-Frame renderiza a trilha (e o plano fica pronto para o editor/modelo). Edições visuais generativas precisam de um modelo de vídeo (Veo, Runway, Kling) ou de um editor; o Brief é o handoff.
 
@@ -185,17 +187,23 @@ A imagem contém, em uma folha única:
 - cada ponto com **timecode**, **intenção** (Ajustar/Manter), o **frame com as suas marcações** e a **imagem de referência**;
 - o texto que você escreveu ou ditou;
 - um rodapé com as regras para a IA;
-- o **prompt completo nos metadados (comentário) do PNG**, no campo `Prompt`.
+- o **prompt completo impresso no rodapé da própria imagem** e também no metadado `Prompt` do PNG.
 
-No app, a janela de exportação mostra a prévia e permite **Baixar PNG**, **Copiar prompt** e **Abrir pasta** (no PC).
+No app, a janela de exportação mostra a prévia e permite **Baixar PNG**, **Copiar prompt**, **Copiar prompt + caminho** e **Abrir pasta** (no PC).
 
 ![Janela de exportação com a imagem única](preview-export.png)
 
 ![Exemplo de imagem única gerada pelo Nex-Frame](preview-sheet.png)
 
-**Como usar com a IA:** anexe o vídeo original e esta imagem na conversa. Se quiser reforçar, clique em **Copiar prompt** e cole junto. O prompt pede para alterar só os pontos indicados, preservar o resto e entregar o vídeo completo sem as marcações.
+### Chat ou agente: quem lê o quê
 
-Se o modelo não ler os metadados da imagem, o conteúdo continua visível na própria folha (timecode, texto, referência e as regras no rodapé).
+**Chat (ChatGPT, Claude, Gemini, etc.):** anexe o vídeo original e o PNG na conversa. O modelo vê a imagem e o prompt impresso nela. Se quiser reforçar, clique em **Copiar prompt** e cole junto. Não é preciso passar caminho: o chat não abre arquivos locais.
+
+**Agente (Claude Code, Antigravity, etc.):** o agente lê arquivos. Use **Copiar prompt + caminho** ou, melhor, **IA → Publicar para IA** e conecte o MCP. O Brief traz o `framePath`, o `frameSha256` e o `video.sha256`; a ferramenta `nexframe_get_frame` devolve a imagem. Nada de procurar ou adivinhar.
+
+**O vídeo:** o chat/modelo de vídeo recebe o arquivo anexado; o agente recebe o caminho e o hash pelo Brief. O prompt impresso pede explicitamente para não procurar arquivos no disco.
+
+Se o modelo não ler os metadados, o conteúdo continua visível na folha: timecode, texto, referência, regras e o prompt completo.
 
 ### Pacote completo (opcional)
 

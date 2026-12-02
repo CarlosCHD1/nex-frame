@@ -1,6 +1,7 @@
 exports/
 bridge/
 .tmp-bridge-test/
+.tmp-ai-test/
 .shots/
 node_modules/
 dist/

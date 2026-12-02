@@ -152,6 +152,7 @@
     exportPreview: $('#exportPreview'),
     exportPreviewWrap: $('#exportPreviewWrap'),
     copyPromptBtn: $('#copyPromptBtn'),
+    copyPromptPathBtn: $('#copyPromptPathBtn'),
     openFolderBtn: $('#openFolderBtn'),
     downloadImageLink: $('#downloadImageLink'),
     downloadPackageBtn: $('#downloadPackageBtn'),
@@ -1703,7 +1704,8 @@
     const footerText = [
       'Aplique somente as mudanças marcadas em cada ponto. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o resto do vídeo.',
       'As marcações desenhadas no frame (setas, círculos e rabiscos) mostram o que ajustar. As imagens de referência mostram o resultado desejado.',
-      'O prompt completo está nos metadados (comentário) desta imagem e também pode ser copiado no Nex-Frame.',
+      'O prompt completo está impresso logo abaixo e também pode ser copiado no Nex-Frame.',
+      'Não procure arquivos no disco nem tente adivinhar o vídeo pelo nome: use esta imagem e o vídeo fornecido.',
     ];
     measure.font = `400 26px ${SHEET.font}`;
     const footerLines = [];
@@ -1713,10 +1715,15 @@
     });
     const footerBoxH = 92 + footerLines.length * 36;
 
+    const promptText = String(meta.prompt || '').trim();
+    measure.font = `400 24px ${SHEET.font}`;
+    const promptLines = promptText ? wrapLines(measure, promptText, SHEET.width - SHEET.margin * 2 - 64) : [];
+    const promptBoxH = promptText ? 100 + promptLines.length * 32 : 0;
+
     const headerH = 336;
     const cardsH = cards.reduce((sum, card) => sum + card.cardH + 26, 0);
     const footerY = SHEET.margin + headerH + cardsH + 20;
-    const totalH = Math.ceil(footerY + footerBoxH + 16 + 24 + SHEET.margin);
+    const totalH = Math.ceil(footerY + footerBoxH + 56 + promptBoxH + 24 + SHEET.margin);
 
     const canvas = document.createElement('canvas');
     canvas.width = SHEET.width;
@@ -1916,6 +1923,33 @@
     ctx.font = `400 20px ${SHEET.font}`;
     ctx.fillText(`Gerado pelo Nex-Frame · ${fmtDate(meta.exportedAt)}`, footerX, footerY + footerBoxH + 16);
 
+    if (promptText) {
+      const promptY = footerY + footerBoxH + 52;
+      const promptW = SHEET.width - SHEET.margin * 2;
+      ctx.fillStyle = '#F6F3EE';
+      roundedRectPath(ctx, footerX, promptY, promptW, promptBoxH, 20);
+      ctx.fill();
+      ctx.strokeStyle = SHEET.line;
+      ctx.lineWidth = 2;
+      roundedRectPath(ctx, footerX, promptY, promptW, promptBoxH, 20);
+      ctx.stroke();
+      ctx.fillStyle = SHEET.accent;
+      roundedRectPath(ctx, footerX, promptY + 24, 6, promptBoxH - 48, 3);
+      ctx.fill();
+
+      ctx.fillStyle = SHEET.ink;
+      ctx.font = `700 22px ${SHEET.font}`;
+      ctx.fillText('PROMPT PARA IA (IMPRESSO NESTA IMAGEM)', footerX + 32, promptY + 28);
+
+      ctx.fillStyle = '#5D5348';
+      ctx.font = `400 24px ${SHEET.font}`;
+      let promptLineY = promptY + 68;
+      promptLines.forEach((line) => {
+        if (line) ctx.fillText(line, footerX + 32, promptLineY);
+        promptLineY += 32;
+      });
+    }
+
     return canvas;
   }
 
@@ -1923,6 +1957,8 @@
     const lines = [];
     lines.push('PROMPT PARA IA DE VÍDEO — NEX-FRAME', '');
     lines.push(`Corrija o vídeo "${meta.video.name}" (duração ${meta.duration}) usando a imagem de feedback anexada.`);
+    if (meta.imageName) lines.push(`Arquivo desta imagem: "${meta.imageName}".`);
+    if (meta.video && meta.video.sha256) lines.push(`SHA-256 do vídeo: ${meta.video.sha256}.`);
     lines.push('');
     lines.push(
       'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado.',
@@ -1934,6 +1970,7 @@
     lines.push('3. Quando houver referência, trate-a como alvo visual do resultado.');
     lines.push('4. Mantenha a continuidade: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
+    lines.push('6. A imagem desta folha está anexada. Não procure arquivos no disco nem tente adivinhar o vídeo pelo nome; use a imagem e o vídeo fornecidos.');
     lines.push('');
     lines.push('Pontos:');
     points.forEach((point) => {
@@ -1955,7 +1992,7 @@
       lines.push('Aplique a trilha apenas nesses intervalos, misturada ao áudio original.');
     }
     lines.push('');
-    lines.push('A imagem traz tudo em um único arquivo; não é necessário pedir os frames separados.');
+    lines.push('A imagem desta folha é a fonte. O vídeo original é o arquivo fornecido; se houver um SHA-256 acima, confira antes de entregar.');
     return lines.join('\n');
   }
 
@@ -2048,12 +2085,14 @@
     els.exportBtn.disabled = true;
     toast('Montando a imagem do feedback…', { icon: 'i-image', duration: 9000 });
     try {
+      const imageName = `${slug(String((state.file && state.file.name) || 'video').replace(/\.[^.]+$/, ''))}-feedback-${stampNow()}.png`;
       const meta = {
-        video: state.file || { name: 'vídeo' },
+        video: { ...(state.file || { name: 'vídeo' }), sha256: state.videoHash || '' },
         duration: fmt(state.duration),
         width: state.width,
         height: state.height,
         exportedAt: new Date().toISOString(),
+        imageName,
         audio: state.audioRanges.map((range) => ({
           name: range.name,
           start: range.start,
@@ -2076,9 +2115,10 @@
           refs: feedback.refs || [],
         }));
 
+      const prompt = buildSheetPrompt(points, meta);
+      meta.prompt = prompt;
       const canvas = await renderFeedbackSheet(points, meta);
       const raw = canvas.toDataURL('image/png');
-      const prompt = buildSheetPrompt(points, meta);
       const dataUrl = addPngTextChunks(raw, {
         Title: `Feedback — ${meta.video.name}`,
         Description: `Nex-Frame: ${points.length} ponto(s) de ajuste no vídeo ${meta.video.name}.`,
@@ -2087,7 +2127,7 @@
         Created: meta.exportedAt,
       });
 
-      const name = `${slug(String(meta.video.name || 'video').replace(/\.[^.]+$/, ''))}-feedback-${stampNow()}.png`;
+      const name = imageName;
       let file = null;
       let dir = null;
       try {
@@ -2168,7 +2208,7 @@
     const hasFile = Boolean(data.file);
 
     els.exportTitle.textContent = hasFile ? 'Imagem pronta para a IA' : 'Imagem pronta para baixar';
-    els.exportSummary.textContent = `${data.points.length} ponto(s) em uma única imagem. Anexe o vídeo e esta imagem na IA — o prompt também está nos metadados.`;
+    els.exportSummary.textContent = `${data.points.length} ponto(s) em uma única imagem. O prompt está impresso no rodapé da imagem e nos metadados. Anexe o vídeo e esta imagem na IA.`;
     els.exportPreview.src = data.dataUrl;
     els.exportPreviewWrap.hidden = false;
     els.exportPath.hidden = !hasFile;
@@ -2185,6 +2225,7 @@
     els.openFolderBtn.hidden = !hasFile || !isLocalHost();
     els.copyPathBtn.disabled = !hasFile;
     els.copyPromptBtn.disabled = !data.prompt;
+    els.copyPromptPathBtn.disabled = !data.prompt;
     els.exportModal.hidden = false;
     els.closeModalBtn.focus();
   }
@@ -3031,6 +3072,20 @@
       if (!prompt) return;
       const ok = await copyText(prompt);
       toast(ok ? 'Prompt copiado. Cole junto com a imagem.' : 'Não consegui copiar o prompt.', {
+        kind: ok ? '' : 'warn',
+        icon: ok ? 'i-copy' : 'i-info',
+      });
+    });
+    els.copyPromptPathBtn.addEventListener('click', async () => {
+      const data = state.lastExport;
+      if (!data || !data.prompt) return;
+      const lines = [data.prompt, ''];
+      lines.push(`Imagem PNG: ${data.file || data.name}`);
+      if (data.meta && data.meta.video && data.meta.video.name) lines.push(`Vídeo: ${data.meta.video.name}`);
+      if (data.meta && data.meta.video && data.meta.video.sha256) lines.push(`Vídeo SHA-256: ${data.meta.video.sha256}`);
+      lines.push('Use a imagem anexada; não procure arquivos no disco pelo nome.');
+      const ok = await copyText(lines.join('\n'));
+      toast(ok ? 'Prompt + caminho copiados.' : 'Não consegui copiar.', {
         kind: ok ? '' : 'warn',
         icon: ok ? 'i-copy' : 'i-info',
       });

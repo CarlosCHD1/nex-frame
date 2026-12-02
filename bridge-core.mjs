@@ -165,7 +165,12 @@ async function saveDataAsset(dir, relative, dataUrl) {
   const target = path.join(dir, relative);
   await ensureDir(path.dirname(target));
   await writeFile(target, decoded.buffer);
-  return { relative: relative.split(path.sep).join('/'), mime: decoded.mime, bytes: decoded.buffer.length };
+  return {
+    relative: relative.split(path.sep).join('/'),
+    mime: decoded.mime,
+    bytes: decoded.buffer.length,
+    sha256: createHash('sha256').update(decoded.buffer).digest('hex'),
+  };
 }
 
 function timecode(seconds) {
@@ -222,6 +227,8 @@ export async function publishProject(meta) {
       intent: input.intent === 'keep' ? 'keep' : 'fix',
       note: String(input.note || input.text || '').trim(),
       frame: savedFrame ? savedFrame.relative : null,
+      framePath: savedFrame ? path.join(dir, savedFrame.relative) : null,
+      frameSha256: savedFrame ? savedFrame.sha256 : null,
       frameUrl: savedFrame ? projectUrl(projectId, savedFrame.relative) : null,
       refs,
       strokes: Array.isArray(input.strokes) ? input.strokes : [],
@@ -574,7 +581,14 @@ async function callTool(name, args) {
     const data = await readFile(file);
     return {
       content: [
-        textContent(`Frame do ponto ${point.id} — ${point.timecode} — ${point.intent === 'keep' ? 'manter' : 'ajustar'}.`),
+        textContent(
+          `Frame do ponto ${point.id} — ${point.timecode} — ${point.intent === 'keep' ? 'manter' : 'ajustar'}.\n` +
+            `frame: ${point.frame}\n` +
+            `framePath: ${point.framePath || file}\n` +
+            `frameSha256: ${point.frameSha256 || 'nao calculado'}\n` +
+            `frameUrl: ${point.frameUrl || ''}\n` +
+            'A imagem segue abaixo; use esta imagem, nao procure arquivos pelo nome.',
+        ),
         { type: 'image', data: data.toString('base64'), mimeType: 'image/png' },
       ],
       isError: false,
@@ -635,7 +649,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge. Leia o Brief antes de propor qualquer edicao. O campo video.sha256 identifica o video correto; confira antes de aplicar. Use nexframe_save_edit_plan para registrar o plano e nexframe_render_audio para renderizar a trilha.',
+            'Nex-Frame Bridge. Leia o Brief antes de propor qualquer edicao. O campo video.sha256 identifica o video correto; confira antes de aplicar. Cada ponto tem framePath, frameSha256 e frameUrl: para ver a imagem, chame nexframe_get_frame com o pointId; nao tente localizar arquivos no disco pelo nome. Use nexframe_save_edit_plan para registrar o plano e nexframe_render_audio para renderizar a trilha.',
         },
       };
     }

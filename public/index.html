@@ -281,10 +281,17 @@
     <p class="frame-hint" id="frameHint" hidden>
       Você está vendo o Nex-Frame dentro de outra página. Para abrir pastas e baixar arquivos, <a id="openTabLink" href="#" target="_blank" rel="noopener">abra em uma aba do navegador</a>.
     </p>
+    <p class="ai-access-hint" id="aiAccessHint">
+      <b>Chat (ChatGPT/Claude):</b> anexe este PNG. O modelo vê a imagem e o prompt que está impresso nela. Use <b>Copiar prompt</b> se precisar repetir o texto na conversa.
+      <b>Agente (Claude Code/Antigravity):</b> use <b>Copiar prompt + caminho</b> ou <b>IA → Publicar para IA</b>; o MCP entrega o frame e o Brief com caminho e SHA-256.
+    </p>
     <div class="modal-actions">
       <button class="btn btn-quiet" id="closeModalBtn" type="button">Fechar</button>
       <button class="btn btn-outline" id="copyPromptBtn" type="button">
         <svg class="icon"><use href="#i-copy"/></svg> Copiar prompt
+      </button>
+      <button class="btn btn-outline" id="copyPromptPathBtn" type="button">
+        <svg class="icon"><use href="#i-copy"/></svg> Copiar prompt + caminho
       </button>
       <button class="btn btn-outline" id="openFolderBtn" type="button" hidden>
         <svg class="icon"><use href="#i-open"/></svg> Abrir pasta
