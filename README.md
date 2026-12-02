@@ -143,50 +143,53 @@ O ChatGPT só aceita conector remoto por HTTPS com OAuth. Isso exige um gateway 
 
 ## Storyboard
 
-A aba **Storyboard**, ao lado de **Frame**, monta a prévia do vídeo antes da edição:
+A aba **Storyboard**, ao lado de **Frame**, monta a prévia social do vídeo antes da edição:
 
-1. Escolha o vídeo; o app extrai os takes reais.
-2. Suba **1–3 imagens de estilo**.
-3. Gere o **plano de takes**, os **sketches** e o **estilo** — pelo modo automático (chave OpenAI) ou pelo chat/MCP.
-4. Edite, regenere ou suba a imagem de cada quadro; baixe a **folha do storyboard**.
+1. Escolha o vídeo. O app amostra **1 frame real a cada ~5 s**, cobrindo o vídeo inteiro (12 s → 3 quadros; 75 s → 15; máximo 30).
+2. O agente analisa o contexto com o modelo multimodal e escreve o **roteiro**: gancho, fala/narração de cada 5 s, texto na tela, prompt visual, legenda e CTA.
+3. Suba **1–3 imagens de estilo**.
+4. Gere os **sketches** e o **estilo** — pelo modo automático (chave OpenAI) ou pelo chat/MCP.
+5. Edite/regere cada quadro e baixe a **folha do storyboard** com o roteiro.
+
+Formato padrão: **9:16**, para Reels, TikTok e Instagram.
 
 ### Automático (chave OpenAI)
 
 O modo automático roda no app e usa a **sua chave OpenAI**, guardada só neste PC em `settings.json` (fora do Git):
 
-1. **Plano**: `gpt-4o-mini` lê os frames reais + o seu pedido e propõe os takes.
-2. **Sketches**: `gpt-image-1` desenha cada take a lápis/P&B.
+1. Ao subir um vídeo novo, o app **chama o plano sozinho**: `gpt-4o-mini` lê os frames reais (~5 s) + a sua direção e escreve o roteiro social.
+2. **Sketches**: `gpt-image-1` desenha cada quadro a lápis/P&B.
 3. **Aplicar estilo**: o modelo refaz cada sketch com as suas imagens de estilo.
 
-Padrão: 4 quadros, qualidade `low`, ~US$ 0,12–0,20 por storyboard (sketch + estilo). Dá para 8 quadros ou qualidade maior; o app mostra a estimativa e não regera o que você já aprovou. A chave pode ser trocada/removida em **Storyboard → Configurações**.
+O plano custa centavos. As imagens custam por unidade: 3 quadros ≈ US$ 0,10; 12 ≈ US$ 0,38; 15 ≈ US$ 0,48 (sketch + estilo, low). O app mostra a estimativa, usa 4/8/15 conforme a duração e não regera o que você já aprovou. A chave pode ser trocada/removida em **Storyboard → Configurações**.
 
-O pipeline foi validado com um mock da OpenAI; a chamada real depende da sua chave e dos modelos disponíveis na sua conta.
+O pipeline foi validado com um mock da OpenAI (12 s → 3 quadros, roteiro, gancho, CTA, sketches e estilo); a chamada real depende da sua chave e dos modelos da sua conta.
 
 ### Chat/MCP (sem chave)
 
 Sem chave, o app não gera imagem: quem gera é o chat.
 
-- **Claude Code / Antigravity**: leem o Brief pelo MCP local, propõem o plano e adicionam as imagens nos quadros.
+- **Claude Code / Antigravity**: leem o Brief pelo MCP local, veem os frames reais, escrevem o roteiro de 5 em 5 s e adicionam as imagens nos quadros.
 - **ChatGPT / Gemini**: copie o pedido de cada quadro, anexe o frame real + as referências de estilo, gere no chat e suba a imagem no app. O conector remoto automático do ChatGPT/Gemini fica para a fase de nuvem/túnel.
 
 ### Estilo e folha
 
 - As imagens de estilo valem para todos os quadros; cada quadro guarda **real**, **sketch** e **styled**.
-- A **folha** baixa um PNG com a grade dos quadros, como um storyboard de produção.
+- A **folha** baixa um PNG com a grade dos quadros, o tempo e o roteiro/texto na tela, como um storyboard de produção social.
 
 ### MCP do Storyboard
 
 No mesmo servidor MCP do editor:
 
-- `storyboard_list_projects`, `storyboard_get_brief`
-- `storyboard_set_plan`, `storyboard_add_frame`, `storyboard_update_frame`
+- `storyboard_list_projects`, `storyboard_get_brief` (inclui hook/caption/cta e roteiro por quadro)
+- `storyboard_set_plan` (script, onScreenText, visual, tempos e social), `storyboard_add_frame`, `storyboard_update_frame`
 - `storyboard_get_frame` (imagem + caminho + SHA-256), `storyboard_get_style`
 - `storyboard_auto_plan`, `storyboard_auto_sketches`, `storyboard_auto_style` (usam a chave configurada)
 - `storyboard_cost`
 
 ### Limites
 
-O app não gera imagem de graça: ou usa a sua chave OpenAI, ou o chat gera no modo MCP/manual. ChatGPT/Gemini locais não conectam no MCP local; Claude/Antigravity sim. Imagens geradas precisam de revisão e direitos de uso; o storyboard é pré-visualização, não o vídeo final.
+O app não gera imagem de graça: ou usa a sua chave OpenAI, ou o chat gera no modo MCP/manual. ChatGPT/Gemini locais não conectam no MCP local; Claude/Antigravity sim. A regra é **~1 quadro a cada 5 s** (o último take pode ser mais curto). Imagens geradas precisam de revisão e direitos de uso; o storyboard é pré-visualização, não o vídeo final.
 
 ---
 

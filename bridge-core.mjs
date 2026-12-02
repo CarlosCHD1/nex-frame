@@ -550,7 +550,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_get_brief',
-    description: 'Le o Brief do storyboard: video, estilos e cada quadro com frame real, sketch, styled, prompt e caminhos/hashes.',
+    description: 'Le o Brief do storyboard social: video, estilos, roteiro (hook/caption/cta) e cada quadro (~5s) com frame real, sketch, styled, script, texto na tela, prompt e caminhos/hashes.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
@@ -560,7 +560,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_set_plan',
-    description: 'Define/atualiza o plano de takes do storyboard (label, start, end, prompt/visual, note). Preserva as imagens existentes.',
+    description: 'Define/atualiza o roteiro do storyboard social (~1 quadro a cada 5s): label, start, end, visual, script (fala/narracao), onScreenText, prompt e note, mais hook/caption/cta. Preserva as imagens existentes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -575,11 +575,24 @@ const TOOLS = [
               start: { type: 'number' },
               end: { type: 'number' },
               visual: { type: 'string' },
+              script: { type: 'string' },
+              onScreenText: { type: 'string' },
               prompt: { type: 'string' },
               note: { type: 'string' },
             },
             additionalProperties: true,
           },
+        },
+        social: {
+          type: 'object',
+          properties: {
+            hook: { type: 'string' },
+            caption: { type: 'string' },
+            cta: { type: 'string' },
+            format: { type: 'string' },
+            cadence: { type: 'number' },
+          },
+          additionalProperties: true,
         },
       },
       required: ['projectId', 'frames'],
@@ -588,7 +601,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_add_frame',
-    description: 'Adiciona ou substitui a imagem de um quadro (sketch, styled ou real). Aceita imageBase64/data URL ou imagePath local.',
+    description: 'Adiciona ou substitui a imagem de um quadro (sketch, styled ou real) e seus textos. Aceita imageBase64/data URL ou imagePath local.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -600,6 +613,8 @@ const TOOLS = [
         imagePath: { type: 'string' },
         prompt: { type: 'string' },
         note: { type: 'string' },
+        script: { type: 'string' },
+        onScreenText: { type: 'string' },
         label: { type: 'string' },
         start: { type: 'number' },
         end: { type: 'number' },
@@ -610,7 +625,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_update_frame',
-    description: 'Atualiza texto/prompt/tempo de um quadro do storyboard.',
+    description: 'Atualiza roteiro/fala, texto na tela, prompt, tempo ou imagem ativa de um quadro do storyboard.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -618,6 +633,8 @@ const TOOLS = [
         frameId: { type: 'string' },
         prompt: { type: 'string' },
         note: { type: 'string' },
+        script: { type: 'string' },
+        onScreenText: { type: 'string' },
         label: { type: 'string' },
         start: { type: 'number' },
         end: { type: 'number' },
@@ -653,7 +670,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_auto_plan',
-    description: 'Modo automatico: usa a chave OpenAI configurada no app para propor os takes a partir dos frames reais.',
+    description: 'Modo automatico: analisa os frames reais com a chave OpenAI configurada e escreve o roteiro social (1 quadro a cada ~5s, hook/caption/cta).',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, count: { type: 'number' } },
@@ -663,7 +680,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_auto_sketches',
-    description: 'Modo automatico: gera os sketches a lapis de cada quadro usando a chave OpenAI configurada.',
+    description: 'Modo automatico: gera os sketches a lapis de cada quadro (~5s) usando a chave OpenAI configurada.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, count: { type: 'number' } },
@@ -683,7 +700,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_cost',
-    description: 'Estimativa de custo do storyboard automatico em USD.',
+    description: 'Estimativa de custo do storyboard automatico em USD para N quadros (~5s cada).',
     inputSchema: {
       type: 'object',
       properties: { frames: { type: 'number' }, quality: { type: 'string' } },
@@ -802,7 +819,7 @@ async function callTool(name, args) {
   }
 
   if (name === 'storyboard_set_plan') {
-    const brief = await setStoryboardPlan(args?.projectId, args?.frames || []);
+    const brief = await setStoryboardPlan(args?.projectId, args?.frames || [], args?.social);
     return toolResult(JSON.stringify({ ok: true, brief }, null, 2));
   }
 
@@ -833,6 +850,8 @@ async function callTool(name, args) {
       content: [
         textContent(
           `Quadro ${result.frame.index} — ${result.frame.label} — ${result.frame.start || 0}s a ${result.frame.end || 0}s.\n` +
+            (result.frame.script ? `Roteiro: ${result.frame.script}\n` : '') +
+            (result.frame.onScreenText ? `Texto na tela: ${result.frame.onScreenText}\n` : '') +
             `kind: ${result.kind}\n` +
             `framePath: ${result.asset.path}\n` +
             `frameSha256: ${result.asset.sha256}\n` +
@@ -898,7 +917,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge (editor + storyboard). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Para o editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; use nexframe_save_edit_plan e nexframe_render_audio. Para o storyboard: storyboard_list_projects, storyboard_get_brief, storyboard_set_plan (takes), storyboard_add_frame (imagem do sketch/styled), storyboard_get_style; para ver o quadro use storyboard_get_frame com frameId. Se o app tiver chave OpenAI configurada, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o plano e peca as imagens no chat.',
+            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
         },
       };
     }

@@ -70,6 +70,10 @@
     autoStatus: $('#sbAutoStatus'),
     keyPill: $('#sbKeyPill'),
     cost: $('#sbCost'),
+    social: $('#sbSocial'),
+    socialHook: $('#sbSocialHook'),
+    socialCaption: $('#sbSocialCaption'),
+    socialCta: $('#sbSocialCta'),
     settingsModal: $('#sbSettingsModal'),
     closeSettings: $('#sbCloseSettings'),
     key: $('#sbKey'),
@@ -86,6 +90,8 @@
     detailTitle: $('#sbDetailTitle'),
     detailMeta: $('#sbDetailMeta'),
     detailImage: $('#sbDetailImage'),
+    detailScript: $('#sbDetailScript'),
+    detailOnScreen: $('#sbDetailOnScreen'),
     detailPrompt: $('#sbDetailPrompt'),
     detailNote: $('#sbDetailNote'),
     kindTabs: $('#sbKindTabs'),
@@ -109,7 +115,8 @@
     projectId: null,
     frames: [],
     styles: [],
-    settings: { shots: 4, aspect: '9:16', direction: '' },
+    settings: { shots: 4, aspect: '9:16', direction: '', cadence: 5 },
+    social: { hook: '', caption: '', cta: '' },
     published: null,
     selectedId: null,
     detailKind: 'sketch',
@@ -232,6 +239,10 @@
     return `${slug(name.replace(/\.[^.]+$/, ''))}-${shortHash(`${name}|${size}|${modified}`)}`;
   }
 
+  function cadenceFor(duration) {
+    return clamp(Math.ceil((Number(duration) || 0) / 5), 1, 30);
+  }
+
   async function save() {
     if (!state.projectKey) return;
     try {
@@ -242,6 +253,7 @@
         frames: state.frames,
         styles: state.styles,
         settings: state.settings,
+        social: state.social,
         published: state.published,
         updatedAt: new Date().toISOString(),
       });
@@ -281,11 +293,13 @@
       : 'Ainda não há imagem de estilo; faça o sketch a lápis.';
     return [
       'Crie um storyboard sketch a lápis, preto e branco, traço solto, papel branco, sem texto, sem legenda, sem cor e sem logotipo.',
-      `Quadro ${frame.index}: ${frame.prompt || frame.note || frame.label}.`,
-      'Composição cinematográfica, simples e legível em miniatura, mantendo o enquadramento e os sujeitos do frame real anexado.',
+      `Quadro ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
+      frame.script ? `Roteiro/fala deste trecho (contexto; não desenhar texto): ${frame.script}` : '',
+      frame.onScreenText ? `Texto na tela (não desenhar): ${frame.onScreenText}` : '',
+      'Composição vertical 9:16 para Reels/TikTok, simples e legível em miniatura, mantendo o enquadramento e os sujeitos do frame real anexado.',
       style,
       'Não procure arquivos no disco; use o frame real e as referências anexadas.',
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   function stylePromptFor(frame) {
@@ -294,11 +308,12 @@
       : 'Não há imagens de estilo anexadas; mantenha o sketch a lápis.';
     return [
       'Refaça este quadro de storyboard no estilo visual das imagens de referência anexadas.',
-      `Quadro ${frame.index}: ${frame.prompt || frame.note || frame.label}.`,
+      `Quadro ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
+      frame.script ? `Roteiro/fala deste trecho (contexto; não desenhar texto): ${frame.script}` : '',
       style,
       'Preserve a composição e os sujeitos do sketch; sem texto, legenda ou logotipo.',
       'Não procure arquivos no disco; use o sketch e as referências anexadas.',
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   function frameForPrompt(frame, kind) {
@@ -364,9 +379,9 @@
 
   async function sampleFrames(count) {
     if (!state.videoFile || !state.duration) return [];
-    const total = clamp(Math.round(Number(count) || 4), 1, 8);
+    const total = clamp(Math.round(Number(count) || cadenceFor(state.duration)), 1, 30);
     const frames = [];
-    setStatus(`Extraindo ${total} take(s) reais…`);
+    setStatus(`Extraindo ${total} take(s) reais (1 a cada ~5 s)…`);
     for (let index = 0; index < total; index += 1) {
       const start = (state.duration * index) / total;
       const end = (state.duration * (index + 1)) / total;
@@ -381,6 +396,8 @@
         label: `Take ${index + 1}`,
         prompt: '',
         note: '',
+        script: '',
+        onScreenText: '',
         active: 'real',
         real,
         sketch: null,
@@ -415,7 +432,8 @@
     state.frames = [];
     state.styles = [];
     state.published = null;
-    state.settings = { shots: 4, aspect: '9:16', direction: '' };
+    state.social = { hook: '', caption: '', cta: '' };
+    state.settings = { shots: 4, aspect: '9:16', direction: '', cadence: 5 };
     els.video.src = state.objectUrl;
     els.video.load();
     setStatus('Abrindo o vídeo…');
@@ -429,28 +447,39 @@
     state.width = els.video.videoWidth || 0;
     state.height = els.video.videoHeight || 0;
     const restored = await DB.get(state.projectKey);
+    let isNewProject = false;
     if (restored && Array.isArray(restored.frames) && restored.frames.length) {
       state.projectId = restored.projectId || state.projectId;
       state.frames = restored.frames;
       state.styles = Array.isArray(restored.styles) ? restored.styles : [];
       state.settings = { ...state.settings, ...(restored.settings || {}) };
+      state.social = restored.social || state.social;
       state.published = restored.published || null;
-      els.shots.value = String(state.settings.shots || 4);
+      els.shots.value = String(state.settings.shots || cadenceFor(state.duration));
       els.aspect.value = state.settings.aspect || '9:16';
       els.direction.value = state.settings.direction || '';
       setStatus(`Projeto retomado com ${state.frames.length} quadro(s).`);
     } else {
+      isNewProject = true;
+      state.settings.shots = cadenceFor(state.duration);
+      state.settings.aspect = '9:16';
+      els.shots.value = String(state.settings.shots);
+      els.aspect.value = state.settings.aspect;
+      els.direction.value = '';
       const frames = await sampleFrames(state.settings.shots);
       if (!frames.length) {
         toast('Não consegui extrair frames deste vídeo.', true);
         return;
       }
-      setStatus(`${state.frames.length} take(s) extraídos. Gere o plano ou edite os quadros.`);
+      setStatus(`${state.frames.length} take(s) reais extraídos. O agente vai analisar o contexto e montar o roteiro.`);
       await save();
     }
     renderAll();
     updateAutoButtons();
     updateCost();
+    if (isNewProject && state.openai?.configured) {
+      autoStep('plan').catch((error) => toast(error.message, true));
+    }
   }
 
   /* ---------------------------------------------------------
@@ -528,6 +557,12 @@
       const note = document.createElement('p');
       note.className = 'sb-card-note';
       note.textContent = frame.note || 'Sem observação.';
+      const script = document.createElement('p');
+      script.className = 'sb-card-script';
+      script.textContent = frame.script || frame.prompt || 'Sem roteiro.';
+      const onScreen = document.createElement('p');
+      onScreen.className = 'sb-card-on-screen';
+      onScreen.textContent = frame.onScreenText || '';
       const prompt = document.createElement('p');
       prompt.className = 'sb-card-prompt';
       prompt.textContent = frame.prompt || 'Sem prompt visual.';
@@ -544,10 +579,21 @@
           toast(ok ? 'Pedido de estilo copiado. Anexe o sketch e as referências.' : 'Não consegui copiar.', !ok);
         }),
       );
-      body.append(top, note, prompt, actions);
+      body.append(top, note, script, onScreen, prompt, actions);
       card.append(imageWrap, body);
       els.grid.append(card);
     });
+  }
+
+  function renderSocial() {
+    if (!els.social) return;
+    const social = state.social || {};
+    const has = Boolean(social.hook || social.caption || social.cta);
+    els.social.hidden = !has;
+    if (!has) return;
+    els.socialHook.textContent = social.hook ? `Gancho: ${social.hook}` : '';
+    els.socialCaption.textContent = social.caption ? `Legenda: ${social.caption}` : '';
+    els.socialCta.textContent = social.cta ? `CTA: ${social.cta}` : '';
   }
 
   function renderAll() {
@@ -558,8 +604,9 @@
     els.autoBtn.disabled = !has;
     renderStyles();
     renderGrid();
+    renderSocial();
     if (state.video) {
-      setStatus(`${state.video.name} · ${fmt(state.duration)} · ${state.frames.length} quadro(s)`);
+      setStatus(`${state.video.name} · ${fmt(state.duration)} · ${state.frames.length} quadro(s) (~5 s cada)`);
     }
   }
 
@@ -605,6 +652,8 @@
     state.detailKind = activeKind(frame);
     els.detailTitle.textContent = `Quadro ${String(frame.index).padStart(2, '0')} — ${frame.label}`;
     els.detailMeta.textContent = `${timeRange(frame)} · vídeo ${state.video ? state.video.name : ''}`;
+    els.detailScript.value = frame.script || '';
+    els.detailOnScreen.value = frame.onScreenText || '';
     els.detailPrompt.value = frame.prompt || '';
     els.detailNote.value = frame.note || '';
     setDetailKind(state.detailKind);
@@ -623,6 +672,8 @@
   async function saveFrameDetail() {
     const frame = currentFrame();
     if (!frame) return;
+    frame.script = els.detailScript.value.trim();
+    frame.onScreenText = els.detailOnScreen.value.trim();
     frame.prompt = els.detailPrompt.value.trim();
     frame.note = els.detailNote.value.trim();
     await save();
@@ -632,7 +683,15 @@
         await fetch('/api/storyboard/update-frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: state.published.projectId, frameId: frame.id, prompt: frame.prompt, note: frame.note, active: state.detailKind }),
+          body: JSON.stringify({
+            projectId: state.published.projectId,
+            frameId: frame.id,
+            script: frame.script,
+            onScreenText: frame.onScreenText,
+            prompt: frame.prompt,
+            note: frame.note,
+            active: state.detailKind,
+          }),
         });
       } catch {
         /* o publish completo ainda pode ser usado */
@@ -721,6 +780,8 @@
         label: frame.label,
         prompt: frame.prompt,
         note: frame.note,
+        script: frame.script || '',
+        onScreenText: frame.onScreenText || '',
         active: frame.active || activeKind(frame),
         realFrame: frame.real ? await toDataUrl(frame.real) : '',
         sketch: frame.sketch ? await toDataUrl(frame.sketch) : '',
@@ -738,6 +799,12 @@
         projectId: state.projectId,
         video: { name: state.video?.name, duration: state.duration, width: state.width, height: state.height },
         prompt: state.settings.direction || '',
+        social: {
+          ...state.social,
+          format: state.settings.aspect || '9:16',
+          cadence: 5,
+          platforms: ['Reels', 'TikTok', 'Instagram'],
+        },
         settings: state.settings,
         styles,
         frames,
@@ -747,8 +814,10 @@
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     state.published = data.brief;
     state.published.dir = data.dir;
+    state.social = data.brief.social || state.social;
     await save();
     els.publishBtn.disabled = false;
+    renderSocial();
     if (!silent) toast('Storyboard publicado. O chat/MCP já pode ler.');
     return state.published;
   }
@@ -775,11 +844,14 @@
       label: frame.label || `Take ${frame.index}`,
       prompt: frame.prompt || '',
       note: frame.note || '',
+      script: frame.script || '',
+      onScreenText: frame.onScreenText || '',
       active: frame.active || 'real',
       real: frame.real?.url || '',
       sketch: frame.sketch?.url || '',
       styled: frame.styled?.url || '',
     }));
+    state.social = brief.social || { hook: '', caption: '', cta: '' };
     state.styles = (brief.styles || []).map((style) => ({
       id: style.id,
       name: style.name,
@@ -787,7 +859,7 @@
     }));
     await save();
     renderAll();
-    setStatus(`Storyboard atualizado · ${state.frames.length} quadro(s).`);
+    setStatus(`Storyboard atualizado · ${state.frames.length} quadros (~5 s cada).`);
   }
 
   async function copyMcp() {
@@ -816,8 +888,8 @@
     const configured = Boolean(state.openai?.configured);
     els.keyPill.textContent = configured ? 'chave ok' : 'sem chave';
     els.autoStatus.textContent = configured
-      ? 'Chave configurada. Gere o plano, os sketches e o estilo no app.'
-      : 'Configure a chave OpenAI para gerar direto no app; sem ela use o chat/MCP.';
+      ? 'Agente social: 1 quadro a cada ~5 s. Ao subir o vídeo, ele gera o roteiro; sketches/estilo ficam a um clique.'
+      : 'Sem chave: o app prepara os frames e o chat/MCP (Claude, GPT, Gemini) monta o roteiro de 5 em 5 s.';
     updateAutoButtons();
   }
 
@@ -832,9 +904,10 @@
 
   async function updateCost() {
     try {
-      const response = await fetch(`/api/storyboard/cost?frames=${state.settings.shots || 4}&quality=${state.openai?.quality || 'low'}`);
+      const count = state.settings.shots || cadenceFor(state.duration);
+      const response = await fetch(`/api/storyboard/cost?frames=${count}&quality=${state.openai?.quality || 'low'}`);
       const data = await response.json();
-      const text = `Estimativa: ~US$ ${data.total} (${data.frames} quadros: sketch + estilo, qualidade ${data.quality}). O plano custa centavos.`;
+      const text = `Estimativa: ~US$ ${data.total} (${data.frames} quadros de ~5 s: sketch + estilo, qualidade ${data.quality}). O roteiro custa centavos.`;
       if (els.cost) els.cost.textContent = text;
       if (els.settingsCost) els.settingsCost.textContent = text;
     } catch {
@@ -850,7 +923,7 @@
     els.planModel.value = state.openai?.planModel || 'gpt-4o-mini';
     els.imageModel.value = state.openai?.imageModel || 'gpt-image-1';
     els.quality.value = state.openai?.quality || 'low';
-    els.settingsFrames.value = String(state.openai?.frames || state.settings.shots || 4);
+    els.settingsFrames.value = String(state.openai?.frames || state.settings.shots || cadenceFor(state.duration));
     els.keyStatus.textContent = state.openai?.configured
       ? 'Chave configurada neste PC. A chave não é exibida de volta.'
       : 'Nenhuma chave configurada. O modo automático fica desligado.';
@@ -866,7 +939,7 @@
       planModel: els.planModel.value.trim() || 'gpt-4o-mini',
       imageModel: els.imageModel.value.trim() || 'gpt-image-1',
       quality: els.quality.value,
-      frames: clamp(Number(els.settingsFrames.value) || 4, 1, 8),
+      frames: clamp(Number(els.settingsFrames.value) || cadenceFor(state.duration), 1, 30),
       size: state.settings.aspect === '16:9' ? '1536x1024' : state.settings.aspect === '1:1' ? '1024x1024' : '1024x1536',
     };
     const key = els.key.value.trim();
@@ -922,7 +995,7 @@
     }
     state.busy = true;
     updateAutoButtons();
-    const labels = { plan: 'Gerando o plano de takes…', sketches: 'Desenhando os sketches…', style: 'Aplicando o estilo…' };
+    const labels = { plan: 'Analisando o vídeo e escrevendo o roteiro (1 quadro a cada ~5 s)…', sketches: 'Desenhando os sketches…', style: 'Aplicando o estilo…' };
     setStatus(labels[kind] || 'Gerando…');
     try {
       const published = await ensurePublished();
@@ -932,7 +1005,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           projectId: published.projectId,
-          count: clamp(Number(state.settings.shots) || 4, 1, 8),
+          count: clamp(Number(state.settings.shots) || cadenceFor(state.duration), 1, 30),
           size: state.openai?.size,
           quality: state.openai?.quality,
         }),
@@ -940,7 +1013,7 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       await refreshFromServer();
-      toast(kind === 'plan' ? 'Plano gerado. Revise os takes.' : kind === 'sketches' ? 'Sketches gerados.' : 'Estilo aplicado.');
+      toast(kind === 'plan' ? 'Roteiro social gerado. Revise os quadros.' : kind === 'sketches' ? 'Sketches gerados.' : 'Estilo aplicado.');
     } catch (error) {
       toast(error.message, true);
     } finally {
@@ -969,7 +1042,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             projectId: state.published.projectId,
-            count: clamp(Number(state.settings.shots) || 4, 1, 8),
+            count: clamp(Number(state.settings.shots) || cadenceFor(state.duration), 1, 30),
             size: state.openai?.size,
             quality: state.openai?.quality,
           }),
@@ -1014,7 +1087,7 @@
     const width = 1600;
     const cellW = Math.floor((width - margin * 2 - gap) / columns);
     const cellH = Math.round(cellW * 0.62);
-    const labelH = 34;
+    const labelH = 66;
     const rows = Math.ceil(state.frames.length / columns);
     const headerH = 110;
     const height = margin * 2 + headerH + rows * (cellH + labelH + gap);
@@ -1054,6 +1127,16 @@
       ctx.fillStyle = '#847A6E';
       ctx.font = '400 15px Inter, system-ui, sans-serif';
       ctx.fillText(timeRange(frame), x + cellW - 110, y + cellH + 24);
+      if (frame.script) {
+        ctx.fillStyle = '#4A453E';
+        ctx.font = '400 14px Inter, system-ui, sans-serif';
+        ctx.fillText(String(frame.script).slice(0, 95), x, y + cellH + 46);
+      }
+      if (frame.onScreenText) {
+        ctx.fillStyle = '#C13E05';
+        ctx.font = '600 13px Inter, system-ui, sans-serif';
+        ctx.fillText(`TELA: ${String(frame.onScreenText).slice(0, 55)}`, x, y + cellH + 64);
+      }
     });
     const link = document.createElement('a');
     link.href = canvas.toDataURL('image/png');
@@ -1104,7 +1187,7 @@
     });
 
     els.shots.addEventListener('change', async () => {
-      state.settings.shots = clamp(Number(els.shots.value) || 4, 1, 8);
+      state.settings.shots = clamp(Number(els.shots.value) || cadenceFor(state.duration), 1, 30);
       els.shots.value = String(state.settings.shots);
       await save();
       updateCost();

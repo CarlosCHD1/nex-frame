@@ -17,6 +17,8 @@ export const STORYBOARDS_DIR = path.join(BRIDGE_DIR, 'storyboards');
 export const SETTINGS_FILE = path.join(ROOT, 'settings.json');
 
 const SCHEMA = 'nexframe.storyboard.v1';
+const MAX_FRAMES = 30;
+const CADENCE_SECONDS = 5;
 const DEFAULT_SETTINGS = {
   openai: {
     apiKey: '',
@@ -173,6 +175,8 @@ export async function publishStoryboard(meta) {
       label: String(input.label || `Quadro ${index}`),
       prompt: String(input.prompt || ''),
       note: String(input.note || ''),
+      script: String(input.script || ''),
+      onScreenText: String(input.onScreenText || ''),
       active: input.active === 'styled' ? 'styled' : input.active === 'sketch' ? 'sketch' : 'real',
       real: assetRecord(projectId, real),
       sketch: assetRecord(projectId, sketch),
@@ -192,6 +196,14 @@ export async function publishStoryboard(meta) {
       height: Number(meta?.video?.height) || 0,
     },
     prompt: String(meta?.prompt || ''),
+    social: {
+      format: String(meta?.social?.format || '9:16'),
+      cadence: Number(meta?.social?.cadence) || CADENCE_SECONDS,
+      platforms: Array.isArray(meta?.social?.platforms) ? meta.social.platforms : ['Reels', 'TikTok', 'Instagram'],
+      hook: String(meta?.social?.hook || ''),
+      caption: String(meta?.social?.caption || ''),
+      cta: String(meta?.social?.cta || ''),
+    },
     styles,
     frames,
     settings: meta?.settings || {},
@@ -214,7 +226,7 @@ function findFrame(brief, frameId, index) {
   );
 }
 
-export async function setStoryboardPlan(projectId, planFrames) {
+export async function setStoryboardPlan(projectId, planFrames, social) {
   const brief = await readStoryboard(projectId);
   if (!brief) throw new Error('Storyboard nao publicado');
   const input = Array.isArray(planFrames) ? planFrames : [];
@@ -227,6 +239,8 @@ export async function setStoryboardPlan(projectId, planFrames) {
       existing.end = item.end !== undefined ? Number(item.end) || 0 : existing.end;
       existing.prompt = String(item.prompt || item.visual || existing.prompt || '');
       existing.note = String(item.note || existing.note || '');
+      existing.script = String(item.script || existing.script || '');
+      existing.onScreenText = String(item.onScreenText || existing.onScreenText || '');
     } else {
       brief.frames.push({
         id: safeId(item.id || `f${index}`),
@@ -236,6 +250,8 @@ export async function setStoryboardPlan(projectId, planFrames) {
         label: String(item.label || `Quadro ${index}`),
         prompt: String(item.prompt || item.visual || ''),
         note: String(item.note || ''),
+        script: String(item.script || ''),
+        onScreenText: String(item.onScreenText || ''),
         active: 'real',
         real: null,
         sketch: null,
@@ -244,6 +260,16 @@ export async function setStoryboardPlan(projectId, planFrames) {
     }
   });
   brief.frames.sort((a, b) => Number(a.index) - Number(b.index));
+  if (social && typeof social === 'object') {
+    brief.social = {
+      ...(brief.social || {}),
+      hook: String(social.hook ?? brief.social?.hook ?? ''),
+      caption: String(social.caption ?? brief.social?.caption ?? ''),
+      cta: String(social.cta ?? brief.social?.cta ?? ''),
+      format: String(social.format ?? brief.social?.format ?? '9:16'),
+      cadence: Number(social.cadence) || Number(brief.social?.cadence) || CADENCE_SECONDS,
+    };
+  }
   await writeBrief(brief);
   return brief;
 }
@@ -272,6 +298,8 @@ export async function addStoryboardFrame(projectId, input) {
   }
   if (input?.prompt !== undefined) frame.prompt = String(input.prompt);
   if (input?.note !== undefined) frame.note = String(input.note);
+  if (input?.script !== undefined) frame.script = String(input.script);
+  if (input?.onScreenText !== undefined) frame.onScreenText = String(input.onScreenText);
   if (input?.label !== undefined) frame.label = String(input.label);
   if (input?.start !== undefined) frame.start = Number(input.start) || 0;
   if (input?.end !== undefined) frame.end = Number(input.end) || 0;
@@ -305,6 +333,8 @@ export async function updateStoryboardFrame(projectId, input) {
   if (!frame) throw new Error('Quadro nao encontrado');
   if (input?.prompt !== undefined) frame.prompt = String(input.prompt);
   if (input?.note !== undefined) frame.note = String(input.note);
+  if (input?.script !== undefined) frame.script = String(input.script);
+  if (input?.onScreenText !== undefined) frame.onScreenText = String(input.onScreenText);
   if (input?.label !== undefined) frame.label = String(input.label);
   if (input?.start !== undefined) frame.start = Number(input.start) || 0;
   if (input?.end !== undefined) frame.end = Number(input.end) || 0;
@@ -436,16 +466,22 @@ function aspectSize(video, requested) {
 
 async function planStoryboard(brief, count) {
   const settings = await readSettings();
-  const frames = (brief.frames || []).slice(0, 6);
+  const frames = (brief.frames || []).slice(0, MAX_FRAMES);
+  const duration = Number(brief.video?.duration) || 0;
+  const vertical = Number(brief.video?.height) >= Number(brief.video?.width);
   const content = [
     {
       type: 'text',
       text: [
-        'Voce e um diretor de storyboard. Analise os frames reais do video e o pedido do usuario.',
-        `O video tem ${brief.video?.duration || 0}s, ${brief.video?.width || 0}x${brief.video?.height || 0}.`,
-        brief.prompt ? `Pedido: ${brief.prompt}` : '',
-        `Proponha ${count} quadros/takes em ordem. Cada quadro deve ter: index (1..${count}), start (segundos), end (segundos), label (curto), visual (descricao visual do enquadramento) e prompt (prompt em ingles para gerar um storyboard sketch a lapis/P&B, sem texto, fiel ao frame real).`,
-        'Responda somente com JSON valido no formato {"frames":[{"index":1,"start":0,"end":5,"label":"...","visual":"...","prompt":"..."}]}.',
+        'Voce e um roteirista e diretor de storyboard para conteudo social (Reels, TikTok, Instagram).',
+        'Analise o contexto do video real, frame a frame, e escreva o roteiro do storyboard.',
+        `O video tem ${duration}s, ${brief.video?.width || 0}x${brief.video?.height || 0}; formato alvo ${vertical ? 'vertical 9:16' : '16:9'}.`,
+        brief.prompt ? `Pedido/direcao do usuario: ${brief.prompt}` : '',
+        `Crie ${count} quadros, um a cada ~${CADENCE_SECONDS}s, cobrindo o video inteiro em ordem.`,
+        'Para cada quadro devolva: index (1..N), start (segundos), end (segundos), label (curto), visual (enquadramento/acao), script (o que e dito ou narrado nesse trecho), onScreenText (texto curto na tela), prompt (prompt em ingles para gerar o sketch a lapis/P&B, sem texto, fiel ao frame real) e note (direcao de cena).',
+        'Regras de social: gancho nos primeiros 3 segundos; ritmo de Reels/TikTok, sem barriga; um corte/quadro a cada ~5s; texto na tela curto e legivel; ultimo quadro com CTA; nao invente fatos que nao estejam no video; preserve o contexto.',
+        'Devolva tambem hook (frase de abertura), caption (legenda do post) e cta (chamada final).',
+        'Responda somente com JSON valido: {"frames":[{"index":1,"start":0,"end":5,"label":"...","visual":"...","script":"...","onScreenText":"...","prompt":"..."}],"hook":"...","caption":"...","cta":"..."}.',
       ].filter(Boolean).join('\n'),
     },
   ];
@@ -466,8 +502,8 @@ async function planStoryboard(brief, count) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: settings.openai.planModel,
-      temperature: 0.4,
-      max_tokens: 1400,
+      temperature: 0.35,
+      max_tokens: 3600,
       response_format: { type: 'json_object' },
       messages: [{ role: 'user', content }],
     }),
@@ -481,17 +517,26 @@ async function planStoryboard(brief, count) {
   }
   const planFrames = Array.isArray(parsed.frames) ? parsed.frames : [];
   if (!planFrames.length) throw new Error('A IA nao retornou quadros');
-  return planFrames.slice(0, count);
+  return {
+    frames: planFrames.slice(0, count),
+    social: {
+      hook: String(parsed.hook || ''),
+      caption: String(parsed.caption || ''),
+      cta: String(parsed.cta || ''),
+    },
+  };
 }
 
 export async function autoPlan(projectId, input = {}) {
   const brief = await readStoryboard(projectId);
   if (!brief) throw new Error('Storyboard nao publicado');
   const settings = await readSettings();
-  const count = Math.max(1, Math.min(8, Number(input.count) || settings.openai.frames || 4));
+  const cadence = Number(brief.social?.cadence) || CADENCE_SECONDS;
+  const byDuration = Math.ceil((Number(brief.video?.duration) || 0) / cadence);
+  const count = Math.max(1, Math.min(MAX_FRAMES, Number(input.count) || byDuration || settings.openai.frames || 4));
   const plan = await planStoryboard(brief, count);
-  const updated = await setStoryboardPlan(projectId, plan);
-  return { brief: updated, plan, count };
+  const updated = await setStoryboardPlan(projectId, plan.frames, plan.social);
+  return { brief: updated, plan: plan.frames, social: plan.social, count };
 }
 
 async function editImage(settings, prompt, assets, options = {}) {
@@ -514,22 +559,23 @@ async function editImage(settings, prompt, assets, options = {}) {
 }
 
 function sketchPrompt(frame, brief) {
-  const size = brief.video?.height > brief.video?.width ? 'vertical 9:16' : 'horizontal 16:9';
+  const size = Number(brief.video?.height) >= Number(brief.video?.width) ? 'vertical 9:16' : 'horizontal 16:9';
   return [
     'Rough pencil storyboard sketch, black and white, loose confident lines, light cross-hatching, clean white paper, no text, no captions, no color, no logos.',
-    `Frame ${frame.index}: ${frame.prompt || frame.note || frame.label}.`,
+    `Frame ${frame.index}: ${frame.prompt || frame.label}.`,
+    frame.script ? `Roteiro/fala deste trecho (contexto, nao desenhar texto): ${frame.script}` : '',
     `Composition ${size}, cinematic, simple, readable at thumbnail size.`,
     'Keep the real frame composition and subjects; this is a previsualization sketch, not a final illustration.',
-  ].join(' ');
+  ].filter(Boolean).join(' ');
 }
 
 function stylePrompt(frame, brief, hasStyles) {
   return [
     'Redraw this storyboard frame in the exact visual style of the attached reference image(s).',
     hasStyles ? 'Use the reference images as the art direction: palette, line quality, rendering, texture and lighting.' : 'Keep the pencil storyboard look.',
-    `Frame ${frame.index}: ${frame.prompt || frame.note || frame.label}.`,
+    `Frame ${frame.index}: ${frame.prompt || frame.label}.`,
     'Preserve the composition and subjects of the sketch; do not add text, captions or logos.',
-  ].join(' ');
+  ].filter(Boolean).join(' ');
 }
 
 export async function autoSketches(projectId, input = {}) {
@@ -537,7 +583,7 @@ export async function autoSketches(projectId, input = {}) {
   if (!brief) throw new Error('Storyboard nao publicado');
   const settings = await readSettings();
   if (!openAiKey(settings)) throw Object.assign(new Error('Chave OpenAI nao configurada'), { code: 'NO_KEY' });
-  const limit = Math.max(1, Math.min(8, Number(input.count) || brief.frames.length || 4));
+  const limit = Math.max(1, Math.min(MAX_FRAMES, Number(input.count) || brief.frames.length || 4));
   const done = [];
   for (const frame of brief.frames.slice(0, limit)) {
     if (!frame.real?.path) continue;
@@ -560,7 +606,7 @@ export async function autoStyle(projectId, input = {}) {
   const settings = await readSettings();
   if (!openAiKey(settings)) throw Object.assign(new Error('Chave OpenAI nao configurada'), { code: 'NO_KEY' });
   const styles = (brief.styles || []).filter((style) => style.image?.path);
-  const limit = Math.max(1, Math.min(8, Number(input.count) || brief.frames.length || 4));
+  const limit = Math.max(1, Math.min(MAX_FRAMES, Number(input.count) || brief.frames.length || 4));
   const done = [];
   for (const frame of brief.frames.slice(0, limit)) {
     const source = frame.sketch || frame.real;
@@ -580,13 +626,14 @@ export async function autoStyle(projectId, input = {}) {
 
 export function storyboardCost(frames, quality = 'low') {
   const perImage = { low: 0.016, medium: 0.063, high: 0.25 }[quality] || 0.016;
-  const count = Math.max(1, Math.min(8, Number(frames) || 4));
+  const count = Math.max(1, Math.min(MAX_FRAMES, Number(frames) || 4));
   return {
     frames: count,
     sketch: Number((count * perImage).toFixed(3)),
     style: Number((count * perImage).toFixed(3)),
     total: Number((count * perImage * 2).toFixed(3)),
     quality,
-    note: 'Estimativa em USD; confirme no painel da OpenAI. Analise do plano custa centavos.',
+    cadence: CADENCE_SECONDS,
+    note: `Estimativa em USD para ${count} quadros (1 a cada ~${CADENCE_SECONDS}s). Confirme no painel da OpenAI; o plano custa centavos.`,
   };
 }
