@@ -179,6 +179,26 @@
     refVideoBtn: $('#refVideoBtn'),
     refVideoInput: $('#refVideoInput'),
     refVideoName: $('#refVideoName'),
+    pointRefVideoBtn: $('#pointRefVideoBtn'),
+    pointRefVideoBtnLabel: $('#pointRefVideoBtnLabel'),
+    pointRefVideoInput: $('#pointRefVideoInput'),
+    pointRefVideoEditor: $('#pointRefVideoEditor'),
+    pointRefVideoSource: $('#pointRefVideoSource'),
+    pointRefVideoPreview: $('#pointRefVideoPreview'),
+    pointRefVideoMeta: $('#pointRefVideoMeta'),
+    pointRefVideoStart: $('#pointRefVideoStart'),
+    pointRefVideoEnd: $('#pointRefVideoEnd'),
+    pointRefVideoMarkA: $('#pointRefVideoMarkA'),
+    pointRefVideoMarkB: $('#pointRefVideoMarkB'),
+    pointRefVideoPlay: $('#pointRefVideoPlay'),
+    pointRefVideoTrim: $('#pointRefVideoTrim'),
+    pointRefVideoRange: $('#pointRefVideoRange'),
+    pointRefVideoNote: $('#pointRefVideoNote'),
+    pointRefVideoClip: $('#pointRefVideoClip'),
+    pointRefVideoClipPreview: $('#pointRefVideoClipPreview'),
+    pointRefVideoClipMeta: $('#pointRefVideoClipMeta'),
+    pointRefVideoRemove: $('#pointRefVideoRemove'),
+    pointRefVideoStatus: $('#pointRefVideoStatus'),
 
     audioBtn: $('#audioBtn'),
     audioModal: $('#audioModal'),
@@ -239,6 +259,7 @@
     audioTrack: null,
     audioDraft: { start: 0, end: 0 },
     refVideoFile: null,
+    pointRefVideo: null,
     published: null,
     mcpInfo: null,
     publishing: false,
@@ -575,7 +596,7 @@
      --------------------------------------------------------- */
 
   function draftHasContent() {
-    return Boolean(state.draft) && (els.noteText.value.trim().length > 0 || state.draft.strokes.length > 0 || state.draft.refs.length > 0);
+    return Boolean(state.draft) && (els.noteText.value.trim().length > 0 || state.draft.strokes.length > 0 || state.draft.refs.length > 0 || Boolean(state.draft.referenceVideo));
   }
 
   function strokeWidth() {
@@ -682,6 +703,7 @@
 
   function startDraft(data) {
     stopMic();
+    disposePointRefVideo();
     state.draft = {
       ...data,
       strokes: (data.strokes || []).map((stroke) => ({
@@ -691,6 +713,7 @@
         points: (stroke.points || []).map((point) => ({ x: point.x, y: point.y })),
       })),
       refs: (data.refs || []).slice(),
+      referenceVideo: data.referenceVideo || null,
       sentiment: data.sentiment === 'keep' ? 'keep' : 'fix',
     };
     els.panelEmpty.hidden = true;
@@ -705,6 +728,7 @@
       : `O ponto será salvo com o timecode ${fmt(data.time)}.`;
     setSentiment(state.draft.sentiment);
     renderRefs();
+    renderPointRefVideo();
     loadFrame(data.frame);
     updateToolState();
     autoGrowNote();
@@ -713,6 +737,7 @@
 
   function resetDraft() {
     stopMic();
+    disposePointRefVideo();
     state.draft = null;
     state.drawing = null;
     state.frameImg = null;
@@ -729,6 +754,9 @@
     els.dictationHint.hidden = true;
     els.refList.innerHTML = '';
     els.refList.hidden = true;
+    if (els.pointRefVideoInput) els.pointRefVideoInput.value = '';
+    if (els.pointRefVideoNote) els.pointRefVideoNote.value = '';
+    if (els.pointRefVideoStatus) setPointRefStatus('');
     const canvas = els.frameCanvas;
     canvas.width = 0;
     canvas.height = 0;
@@ -786,6 +814,7 @@
       refs: [],
       text: '',
       sentiment: 'fix',
+      referenceVideo: null,
       editingId: null,
       createdAt: null,
     });
@@ -922,6 +951,224 @@
   }
 
   /* ---------------------------------------------------------
+     Vídeo de referência do ponto (trecho A–B)
+     --------------------------------------------------------- */
+
+  function formatRefBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function setPointRefStatus(text, kind = '') {
+    if (!els.pointRefVideoStatus) return;
+    els.pointRefVideoStatus.textContent = text || '';
+    els.pointRefVideoStatus.className = `ref-video-status${kind ? ` is-${kind}` : ''}`;
+  }
+
+  function disposePointRefVideo() {
+    if (state.pointRefVideo?.objectUrl) {
+      try {
+        URL.revokeObjectURL(state.pointRefVideo.objectUrl);
+      } catch {
+        /* ignore */
+      }
+    }
+    state.pointRefVideo = null;
+    if (els.pointRefVideoPreview) {
+      els.pointRefVideoPreview.pause();
+      els.pointRefVideoPreview.removeAttribute('src');
+      els.pointRefVideoPreview.dataset.objectUrl = '';
+      els.pointRefVideoPreview.load();
+    }
+    if (els.pointRefVideoClipPreview) {
+      els.pointRefVideoClipPreview.pause();
+      els.pointRefVideoClipPreview.removeAttribute('src');
+      els.pointRefVideoClipPreview.load();
+    }
+    if (els.pointRefVideoBtnLabel) els.pointRefVideoBtnLabel.textContent = 'Escolher';
+    if (els.pointRefVideoEditor) els.pointRefVideoEditor.hidden = true;
+    if (els.pointRefVideoSource) els.pointRefVideoSource.hidden = true;
+    if (els.pointRefVideoClip) els.pointRefVideoClip.hidden = true;
+    if (els.pointRefVideoRange) els.pointRefVideoRange.textContent = '';
+    if (els.pointRefVideoMeta) els.pointRefVideoMeta.textContent = '';
+    setPointRefStatus('');
+  }
+
+  function pointRefSelection() {
+    const source = state.pointRefVideo;
+    if (!source) return null;
+    const start = clamp(Number(source.start) || 0, 0, Math.max(0, source.duration || 0));
+    const end = clamp(Number(source.end) || start, start, Math.max(0, source.duration || 0));
+    return { start, end, duration: Math.max(0, end - start) };
+  }
+
+  function renderPointRefVideo() {
+    if (!els.pointRefVideoEditor) return;
+    if (!state.draft) {
+      disposePointRefVideo();
+      return;
+    }
+    const saved = state.draft.referenceVideo;
+    const source = state.pointRefVideo;
+    const selection = pointRefSelection();
+    const hasAny = Boolean(saved || source);
+    els.pointRefVideoBtnLabel.textContent = hasAny ? 'Trocar' : 'Escolher';
+    els.pointRefVideoEditor.hidden = !hasAny;
+    if (!hasAny) {
+      els.pointRefVideoSource.hidden = true;
+      els.pointRefVideoClip.hidden = true;
+      els.pointRefVideoRange.textContent = '';
+      els.pointRefVideoMeta.textContent = '';
+      setPointRefStatus('');
+      return;
+    }
+
+    els.pointRefVideoNote.value = source?.note ?? saved?.note ?? '';
+
+    const preview = els.pointRefVideoPreview;
+    els.pointRefVideoSource.hidden = !source;
+    if (source) {
+      if (preview.dataset.objectUrl !== source.objectUrl) {
+        preview.dataset.objectUrl = source.objectUrl;
+        preview.src = source.objectUrl;
+        preview.load();
+      }
+      const total = Number(source.duration) || 0;
+      els.pointRefVideoStart.max = String(total.toFixed(1));
+      els.pointRefVideoEnd.max = String(total.toFixed(1));
+      els.pointRefVideoStart.value = selection ? selection.start.toFixed(1) : '0.0';
+      els.pointRefVideoEnd.value = selection ? selection.end.toFixed(1) : '0.0';
+      els.pointRefVideoMeta.textContent = `${source.file.name} · ${fmt(total)} · o trecho pode ter até 30 s`;
+      if (selection) {
+        els.pointRefVideoRange.textContent = `Recorte: A ${fmt(selection.start)} → B ${fmt(selection.end)} · ${selection.duration.toFixed(1)} s`;
+      }
+      const canTrim = Boolean(selection && selection.duration >= 0.5 && selection.duration <= 30 && !source.busy);
+      els.pointRefVideoTrim.disabled = !canTrim;
+      els.pointRefVideoPlay.disabled = !selection || selection.duration < 0.2;
+    }
+
+    if (saved) {
+      els.pointRefVideoClip.hidden = false;
+      if (els.pointRefVideoClipPreview.src !== saved.dataUrl) {
+        els.pointRefVideoClipPreview.src = saved.dataUrl;
+      }
+      const start = Number(saved.start) || 0;
+      const end = Number(saved.end) || 0;
+      els.pointRefVideoClipMeta.textContent = `Trecho salvo: A ${fmt(start)} → B ${fmt(end)} · ${Number(saved.duration || end - start).toFixed(1)} s · ${formatRefBytes(saved.size)}`;
+      if (!source) {
+        els.pointRefVideoRange.textContent = `Trecho de referência: A ${fmt(start)} → B ${fmt(end)} (${Number(saved.duration || end - start).toFixed(1)} s)`;
+      }
+      setPointRefStatus('Trecho pronto. A IA recebe este vídeo no Brief e no pacote exportado.', 'ok');
+    } else {
+      els.pointRefVideoClip.hidden = true;
+      if (!source) setPointRefStatus('');
+    }
+  }
+
+  function choosePointReferenceVideo(file) {
+    if (!state.draft) {
+      toast('Capture um frame antes de adicionar um vídeo de referência.', { kind: 'warn' });
+      return;
+    }
+    if (!file || !(file.type || '').startsWith('video/')) {
+      toast('Escolha um vídeo de referência (MP4, MOV, WebM…).', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    if (file.size > 200 * 1024 * 1024) {
+      toast('Vídeo muito grande: use um arquivo de até 200 MB.', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    if (state.pointRefVideo?.objectUrl) {
+      try {
+        URL.revokeObjectURL(state.pointRefVideo.objectUrl);
+      } catch {
+        /* ignore */
+      }
+    }
+    const objectUrl = URL.createObjectURL(file);
+    state.pointRefVideo = {
+      file,
+      objectUrl,
+      duration: 0,
+      start: 0,
+      end: 0,
+      note: state.draft.referenceVideo?.note || '',
+      previewing: false,
+      busy: false,
+    };
+    const video = els.pointRefVideoPreview;
+    video.dataset.objectUrl = objectUrl;
+    video.src = objectUrl;
+    video.load();
+    const onMeta = () => {
+      if (!state.pointRefVideo || state.pointRefVideo.objectUrl !== objectUrl) return;
+      const duration = Number(video.duration) || 0;
+      state.pointRefVideo.duration = duration;
+      state.pointRefVideo.start = 0;
+      state.pointRefVideo.end = Math.min(duration, 10);
+      renderPointRefVideo();
+    };
+    video.addEventListener('loadedmetadata', onMeta, { once: true });
+    if (video.readyState >= 1) onMeta();
+    renderPointRefVideo();
+    toast('Vídeo escolhido. Marque A e B e gere o trecho.', { icon: 'i-film' });
+  }
+
+  async function trimPointReferenceVideo() {
+    const source = state.pointRefVideo;
+    if (!source || !state.draft) return;
+    const selection = pointRefSelection();
+    if (!selection || selection.duration < 0.5) {
+      setPointRefStatus('Escolha um trecho de pelo menos 0,5 s.', 'error');
+      return;
+    }
+    if (selection.duration > 30) {
+      setPointRefStatus('O trecho pode ter no máximo 30 s.', 'error');
+      return;
+    }
+    source.busy = true;
+    source.previewing = false;
+    els.pointRefVideoPreview.pause();
+    els.pointRefVideoTrim.disabled = true;
+    setPointRefStatus('Enviando o vídeo e cortando o trecho…');
+    try {
+      const result = await uploadFile(
+        '/api/reference-trim',
+        source.file,
+        (ratio) => setPointRefStatus(`Enviando o vídeo… ${Math.round(ratio * 100)}%`),
+        { 'X-Start': String(selection.start), 'X-End': String(selection.end) },
+      );
+      if (!result?.dataUrl) throw new Error(result?.error || 'O servidor não devolveu o trecho');
+      state.draft.referenceVideo = {
+        ...result,
+        start: result.start ?? selection.start,
+        end: result.end ?? selection.end,
+        duration: result.duration ?? selection.duration,
+        note: els.pointRefVideoNote.value.trim(),
+      };
+      source.note = state.draft.referenceVideo.note;
+      setPointRefStatus(`Trecho pronto: ${Number(state.draft.referenceVideo.duration).toFixed(1)} s · ${formatRefBytes(result.size)}.`, 'ok');
+      toast('Trecho de referência pronto. Salve o feedback para guardar.', { icon: 'i-film' });
+    } catch (error) {
+      setPointRefStatus(`Não consegui cortar: ${error.message}`, 'error');
+      toast(`Não consegui cortar o trecho: ${error.message}`, { kind: 'error', icon: 'i-x' });
+    } finally {
+      if (state.pointRefVideo === source) {
+        source.busy = false;
+        renderPointRefVideo();
+      }
+    }
+  }
+
+  function removePointReferenceVideo() {
+    if (state.draft) state.draft.referenceVideo = null;
+    disposePointRefVideo();
+    renderPointRefVideo();
+    toast('Trecho de referência removido.', { icon: 'i-trash' });
+  }
+
+  /* ---------------------------------------------------------
      Salvar / editar / excluir feedbacks
      --------------------------------------------------------- */
 
@@ -944,6 +1191,7 @@
       annotated: els.frameCanvas.toDataURL('image/png'),
       strokes: JSON.parse(JSON.stringify(state.draft.strokes)),
       refs: state.draft.refs.slice(),
+      referenceVideo: state.draft.referenceVideo ? JSON.parse(JSON.stringify(state.draft.referenceVideo)) : null,
       createdAt: state.draft.createdAt || now,
       updatedAt: now,
     };
@@ -978,6 +1226,7 @@
       frame: feedback.frame,
       strokes: feedback.strokes || [],
       refs: feedback.refs || [],
+      referenceVideo: feedback.referenceVideo || null,
       text: feedback.text || '',
       sentiment: feedback.sentiment || 'fix',
       editingId: feedback.id,
@@ -1078,9 +1327,13 @@
       sub.className = 'fb-sub';
       const marks = (feedback.strokes || []).length;
       const refs = (feedback.refs || []).length;
+      const videoRef = feedback.referenceVideo
+        ? `vídeo ref. ${fmt(feedback.referenceVideo.start || 0)}–${fmt(feedback.referenceVideo.end || 0)}`
+        : null;
       sub.textContent = [
         marks ? `${marks} marcação${marks > 1 ? 'ões' : ''}` : 'sem marcações',
         refs ? `${refs} referência${refs > 1 ? 's' : ''}` : null,
+        videoRef,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -1321,6 +1574,13 @@
         lines.push(`![Referência ${index + 1}](${reference})`);
         lines.push('');
       });
+      if (issue.referenceVideo) {
+        lines.push(
+          `**Vídeo de referência (A–B):** \`${issue.referenceVideo.path}\` — ${fmt(issue.referenceVideo.start)} a ${fmt(issue.referenceVideo.end)}` +
+            (issue.referenceVideo.note ? ` — copiar os efeitos: ${issue.referenceVideo.note}` : ' — copiar apenas os efeitos do trecho.'),
+        );
+        lines.push('');
+      }
       const drawings = describeDrawings(issue.drawings);
       if (drawings) {
         lines.push(`**Marcações:** ${drawings}`);
@@ -1344,6 +1604,7 @@
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push(`- \`frames/\` — ${payload.issues.length} frame(s) do vídeo com as marcações feitas à mão.`);
     lines.push('- `refs/` — imagens de referência do resultado desejado.');
+    lines.push('- `refs/` — vídeos de referência em trechos A–B (quando houver).');
     lines.push('');
     lines.push('## Regras', '');
     lines.push('1. Altere **somente** os trechos indicados. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o restante — inclusive os pontos marcados como “Manter”.');
@@ -1351,6 +1612,7 @@
     lines.push('3. Quando houver imagem de referência (`refs/...`), trate-a como alvo visual do resultado.');
     lines.push('4. Mantenha a continuidade entre os planos: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
+    lines.push('6. Quando houver vídeo de referência (`refs/..._video.mp4`), copie apenas os efeitos do trecho A–B (movimento de câmera, corte, transição, ritmo, cor, textura); não copie o conteúdo do vídeo de referência.');
     lines.push('');
     lines.push('## Pontos de feedback', '');
 
@@ -1365,6 +1627,12 @@
       issue.referenceImages.forEach((reference, index) => {
         lines.push(`- Referência ${index + 1}: \`${reference}\``);
       });
+      if (issue.referenceVideo) {
+        lines.push(
+          `- Vídeo de referência (A–B, ${fmt(issue.referenceVideo.start)}–${fmt(issue.referenceVideo.end)}): \`${issue.referenceVideo.path}\`` +
+            (issue.referenceVideo.note ? ` — copiar os efeitos: ${issue.referenceVideo.note}` : ' — copiar apenas os efeitos.'),
+        );
+      }
       const drawings = describeDrawings(issue.drawings);
       if (drawings) lines.push(`- Marcações no frame: ${drawings}`);
       lines.push('');
@@ -1395,6 +1663,22 @@
         referenceImages.push(referencePath);
       });
 
+      let referenceVideo = null;
+      if (feedback.referenceVideo?.dataUrl) {
+        const videoPath = `refs/${number}_video.mp4`;
+        entries.push({ name: videoPath, bytes: dataUrlToBytes(feedback.referenceVideo.dataUrl) });
+        referenceVideo = {
+          name: feedback.referenceVideo.name || 'referencia.mp4',
+          path: videoPath,
+          start: Number(feedback.referenceVideo.start) || 0,
+          end: Number(feedback.referenceVideo.end) || 0,
+          duration: Number(feedback.referenceVideo.duration) || 0,
+          note: String(feedback.referenceVideo.note || ''),
+          sha256: feedback.referenceVideo.sha256 || '',
+          mime: feedback.referenceVideo.mime || 'video/mp4',
+        };
+      }
+
       issues.push({
         number: index + 1,
         timestampSeconds: Math.round(feedback.time * 100) / 100,
@@ -1403,6 +1687,7 @@
         description: feedback.text || '',
         annotatedFrame: framePath,
         referenceImages,
+        referenceVideo,
         drawings: summarizeDrawings(feedback.strokes),
       });
     });
@@ -1419,7 +1704,7 @@
         height: state.height || null,
       },
       instructions:
-        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode exato, o frame anotado e, quando houver, a imagem de referência. Preserve todo o restante do vídeo.',
+        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode exato, o frame anotado e, quando houver, imagens de referência. Quando houver vídeo de referência (refs/...), copie apenas os EFEITOS desse trecho (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo. Preserve todo o restante do vídeo.',
       summary: {
         total: issues.length,
         adjust: issues.filter((issue) => issue.intent === 'adjust').length,
@@ -1670,6 +1955,18 @@
 
       measure.font = `400 32px ${SHEET.font}`;
       const lines = wrapLines(measure, note || 'Sem descrição — siga as marcações no frame.', textW);
+      if (point.referenceVideo) {
+        measure.font = `400 26px ${SHEET.font}`;
+        const ref = point.referenceVideo;
+        lines.push(
+          ...wrapLines(
+            measure,
+            `Vídeo de referência A–B (${fmt(ref.start)}–${fmt(ref.end)}): ${ref.note || 'copie os efeitos deste trecho.'}`,
+            textW,
+          ),
+        );
+        measure.font = `400 32px ${SHEET.font}`;
+      }
       const bodyH = lines.length * 46;
 
       const refGap = 14;
@@ -1961,7 +2258,7 @@
     if (meta.video && meta.video.sha256) lines.push(`SHA-256 do vídeo: ${meta.video.sha256}.`);
     lines.push('');
     lines.push(
-      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado.',
+      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado. O vídeo de referência (trecho A–B), quando houver, está no pacote exportado e indicado no ponto.',
     );
     lines.push('');
     lines.push('Regras:');
@@ -1971,12 +2268,20 @@
     lines.push('4. Mantenha a continuidade: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
     lines.push('6. A imagem desta folha está anexada. Não procure arquivos no disco nem tente adivinhar o vídeo pelo nome; use a imagem e o vídeo fornecidos.');
+    lines.push('7. Quando houver vídeo de referência A–B, copie apenas os efeitos (movimento de câmera, corte, transição, ritmo, cor, textura) do trecho; nunca o conteúdo.');
     lines.push('');
     lines.push('Pontos:');
     points.forEach((point) => {
       const label = point.intent === 'keep' ? 'Manter' : 'Ajustar';
       const text = point.text ? point.text.replace(/\n+/g, ' ') : '(sem texto — siga as marcações no frame)';
       lines.push(`${point.number}. ${point.timecode} — ${label}: ${text}`);
+      if (point.referenceVideo) {
+        const ref = point.referenceVideo;
+        lines.push(
+          `   Vídeo de referência A–B: ${fmt(ref.start)} a ${fmt(ref.end)}` +
+            (ref.note ? ` — copiar os efeitos: ${ref.note}` : ' — copiar apenas os efeitos do trecho.'),
+        );
+      }
     });
     if (Array.isArray(meta.audio) && meta.audio.length) {
       lines.push('', 'Trilha:');
@@ -2113,6 +2418,7 @@
           text: feedback.text || '',
           annotated: feedback.annotated || feedback.frame,
           refs: feedback.refs || [],
+          referenceVideo: feedback.referenceVideo || null,
         }));
 
       const prompt = buildSheetPrompt(points, meta);
@@ -2590,6 +2896,7 @@
         note: feedback.text || '',
         annotated: feedback.annotated || feedback.frame || '',
         refs: feedback.refs || [],
+        referenceVideo: feedback.referenceVideo || null,
         strokes: feedback.strokes || [],
         createdAt: feedback.createdAt ? new Date(feedback.createdAt).toISOString() : null,
       }));
@@ -2633,6 +2940,7 @@
         timecode: fmt(feedback.time),
         intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
         text: feedback.text || '',
+        referenceVideo: feedback.referenceVideo || null,
       }));
     return buildSheetPrompt(points, meta);
   }
@@ -2691,12 +2999,15 @@
     els.closeBridgeBtn.focus();
   }
 
-  function uploadFile(url, file, onProgress) {
+  function uploadFile(url, file, onProgress, extraHeaders = {}) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', url);
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
       xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'arquivo'));
+      Object.entries(extraHeaders || {}).forEach(([key, value]) => {
+        xhr.setRequestHeader(key, String(value));
+      });
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
       };
@@ -3015,6 +3326,67 @@
       const files = Array.from(event.dataTransfer ? event.dataTransfer.files : []);
       if (files.length) addRefFiles(files);
     });
+
+    els.pointRefVideoBtn.addEventListener('click', () => els.pointRefVideoInput.click());
+    els.pointRefVideoInput.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      choosePointReferenceVideo(file);
+    });
+    const markPointRef = (which) => {
+      const source = state.pointRefVideo;
+      if (!source) return;
+      const video = els.pointRefVideoPreview;
+      const time = clamp(Number(video.currentTime) || 0, 0, Number(source.duration) || 0);
+      if (which === 'start') {
+        source.start = time;
+        if (source.end <= source.start) source.end = Math.min(source.duration, source.start + 0.5);
+      } else {
+        source.end = Math.max(time, source.start + 0.5);
+        if (source.end > source.duration) source.end = source.duration;
+      }
+      renderPointRefVideo();
+    };
+    els.pointRefVideoMarkA.addEventListener('click', () => markPointRef('start'));
+    els.pointRefVideoMarkB.addEventListener('click', () => markPointRef('end'));
+    const updatePointRefInputs = () => {
+      const source = state.pointRefVideo;
+      if (!source) return;
+      const start = clamp(Number(els.pointRefVideoStart.value) || 0, 0, Number(source.duration) || 0);
+      const end = clamp(Number(els.pointRefVideoEnd.value) || start, start, Number(source.duration) || 0);
+      source.start = start;
+      source.end = Math.max(start, end);
+      renderPointRefVideo();
+    };
+    els.pointRefVideoStart.addEventListener('change', updatePointRefInputs);
+    els.pointRefVideoEnd.addEventListener('change', updatePointRefInputs);
+    els.pointRefVideoNote.addEventListener('input', () => {
+      const value = els.pointRefVideoNote.value;
+      if (state.pointRefVideo) state.pointRefVideo.note = value;
+      if (state.draft?.referenceVideo) state.draft.referenceVideo.note = value;
+    });
+    els.pointRefVideoPlay.addEventListener('click', () => {
+      const source = state.pointRefVideo;
+      const selection = pointRefSelection();
+      if (!source || !selection) return;
+      source.previewing = true;
+      els.pointRefVideoPreview.currentTime = selection.start;
+      els.pointRefVideoPreview.play().catch(() => {
+        source.previewing = false;
+      });
+    });
+    els.pointRefVideoPreview.addEventListener('timeupdate', () => {
+      const source = state.pointRefVideo;
+      if (!source?.previewing) return;
+      const video = els.pointRefVideoPreview;
+      if (video.currentTime >= (Number(source.end) || 0) - 0.03) {
+        video.pause();
+        video.currentTime = Number(source.start) || 0;
+        source.previewing = false;
+      }
+    });
+    els.pointRefVideoTrim.addEventListener('click', trimPointReferenceVideo);
+    els.pointRefVideoRemove.addEventListener('click', removePointReferenceVideo);
 
     els.saveFeedbackBtn.addEventListener('click', saveFeedback);
     els.discardDraftBtn.addEventListener('click', async () => {

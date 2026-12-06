@@ -8,7 +8,8 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -234,6 +235,28 @@ export async function publishProject(meta) {
         });
       }
     }
+
+    let referenceVideo = null;
+    if (input.referenceVideo && input.referenceVideo.dataUrl) {
+      const saved = await saveDataAsset(dir, path.join('refs', `${prefix}-video.mp4`), input.referenceVideo.dataUrl);
+      if (saved) {
+        referenceVideo = {
+          kind: 'video',
+          name: String(input.referenceVideo.name || 'referencia'),
+          file: saved.relative,
+          path: path.join(dir, saved.relative),
+          url: projectUrl(projectId, saved.relative),
+          sha256: saved.sha256,
+          size: saved.bytes,
+          mime: input.referenceVideo.mime || 'video/mp4',
+          start: Number(input.referenceVideo.start) || 0,
+          end: Number(input.referenceVideo.end) || 0,
+          duration: Number(input.referenceVideo.duration) || 0,
+          note: String(input.referenceVideo.note || '').trim(),
+        };
+      }
+    }
+
     points.push({
       id,
       time: Math.round((Number(input.time) || 0) * 1000) / 1000,
@@ -245,6 +268,7 @@ export async function publishProject(meta) {
       frameSha256: savedFrame ? savedFrame.sha256 : null,
       frameUrl: savedFrame ? projectUrl(projectId, savedFrame.relative) : null,
       refs,
+      referenceVideo,
       strokes: Array.isArray(input.strokes) ? input.strokes : [],
       createdAt: input.createdAt || null,
     });
@@ -363,6 +387,66 @@ export async function saveReferenceVideo(projectId, buffer, mime, originalName) 
   brief.updatedAt = nowIso();
   await writeFile(path.join(dir, 'brief.json'), JSON.stringify(brief, null, 2), 'utf8');
   return { brief, sha256: hash };
+}
+
+/**
+ * Corta um trecho curto de um video de referencia e devolve SOMENTE o trecho
+ * como data URL. O arquivo original nao e armazenado em lugar nenhum.
+ * Limite duro: 30 s e 200 MB, para nao virar banco de video.
+ */
+export async function trimReferenceVideo(buffer, mime, originalName, start, end) {
+  if (!buffer || !buffer.length) throw new Error('Video de referencia vazio');
+  if (buffer.length > 200 * 1024 * 1024) {
+    throw Object.assign(new Error('Video de referencia muito grande (maximo 200 MB)'), { status: 413 });
+  }
+  const from = Math.max(0, Number(start) || 0);
+  const to = Math.max(0, Number(end) || 0);
+  const duration = to - from;
+  if (!(duration >= 0.5)) {
+    throw Object.assign(new Error('O trecho precisa ter pelo menos 0,5 s'), { status: 400 });
+  }
+  if (duration > 30) {
+    throw Object.assign(new Error('O trecho de referencia pode ter no maximo 30 s'), { status: 400 });
+  }
+
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'nexframe-ref-'));
+  const ext = extensionFor(mime, originalName);
+  const input = path.join(tempDir, `source.${ext}`);
+  const output = path.join(tempDir, 'trecho.mp4');
+  try {
+    await writeFile(input, buffer);
+    await run('ffmpeg', [
+      '-y',
+      '-i', input,
+      '-ss', String(from),
+      '-t', String(duration),
+      '-map', '0:v:0',
+      '-map', '0:a?',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '21',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', '+faststart',
+      output,
+    ], 120000);
+    const clip = await readFile(output);
+    if (!clip.length) throw new Error('Nao consegui gerar o trecho');
+    const sha256 = createHash('sha256').update(clip).digest('hex');
+    return {
+      dataUrl: `data:video/mp4;base64,${clip.toString('base64')}`,
+      mime: 'video/mp4',
+      file: 'trecho.mp4',
+      name: originalName || 'referencia',
+      start: Math.round(from * 100) / 100,
+      end: Math.round(to * 100) / 100,
+      duration: Math.round(duration * 100) / 100,
+      sha256,
+      size: clip.length,
+    };
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 function run(command, args, timeout = 120000) {
@@ -517,6 +601,19 @@ const TOOLS = [
       type: 'object',
       properties: { projectId: { type: 'string' } },
       required: ['projectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_get_reference_video',
+    description: 'Retorna o caminho local, URL, SHA-256 e o trecho A-B do video de referencia de um ponto de feedback. Use o trecho para copiar efeitos (movimento, corte, transicao, cor, ritmo), nao o conteudo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        pointId: { type: 'string' },
+      },
+      required: ['projectId', 'pointId'],
       additionalProperties: false,
     },
   },
@@ -750,6 +847,39 @@ async function callTool(name, args) {
     );
   }
 
+  if (name === 'nexframe_get_reference_video') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    const point = (brief.points || []).find((item) => item.id === args?.pointId);
+    if (!point) return toolResult('Ponto nao encontrado.', true);
+    const ref = point.referenceVideo;
+    if (!ref) return toolResult('Este ponto nao tem video de referencia.', true);
+    return toolResult(
+      JSON.stringify(
+        {
+          projectId: brief.projectId,
+          pointId: point.id,
+          timecode: point.timecode,
+          name: ref.name,
+          file: ref.file,
+          path: ref.path || path.join(projectDir(brief.projectId), ref.file),
+          url: ref.url,
+          sha256: ref.sha256,
+          size: ref.size,
+          mime: ref.mime,
+          start: ref.start,
+          end: ref.end,
+          duration: ref.duration,
+          note: ref.note,
+          instruction:
+            'Use este trecho como referencia de EFEITOS (movimento de camera, corte, transicao, ritmo, cor, textura). Nao copie o conteudo do video de referencia para o video principal.',
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
   if (name === 'nexframe_get_frame') {
     const brief = await readBrief(args?.projectId);
     if (!brief) return toolResult('Projeto nao encontrado.', true);
@@ -917,7 +1047,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
+            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; quando o ponto tiver referenceVideo, use nexframe_get_reference_video para ler o caminho/URL, o trecho A-B e a observacao, e copie os EFEITOS desse trecho (movimento de camera, corte, transicao, ritmo, cor, textura), nunca o conteudo; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
         },
       };
     }

@@ -20,6 +20,7 @@ import {
   publishProject,
   saveVideo,
   saveReferenceVideo,
+  trimReferenceVideo,
   readBrief,
   listProjects,
   handleRpc,
@@ -600,6 +601,20 @@ async function handlePublishReference(req, res, url) {
   sendJson(res, 200, { ok: true, projectId: result.brief.projectId, sha256: result.sha256 });
 }
 
+async function handleReferenceTrim(req, res) {
+  const raw = await readBody(req);
+  const start = Number(req.headers['x-start']) || 0;
+  const end = Number(req.headers['x-end']) || 0;
+  const result = await trimReferenceVideo(
+    raw,
+    req.headers['content-type'] || 'video/mp4',
+    req.headers['x-file-name'] ? decodeURIComponent(String(req.headers['x-file-name'])) : 'referencia.mp4',
+    start,
+    end,
+  );
+  sendJson(res, 200, { ok: true, ...result });
+}
+
 async function handleRender(req, res) {
   const raw = await readBody(req);
   let payload;
@@ -720,6 +735,10 @@ async function handle(req, res) {
   }
   if (pathname === '/api/publish-reference' && req.method === 'POST') {
     await handlePublishReference(req, res, url);
+    return;
+  }
+  if (pathname === '/api/reference-trim' && req.method === 'POST') {
+    await handleReferenceTrim(req, res);
     return;
   }
   if (pathname === '/api/render' && req.method === 'POST') {

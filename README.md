@@ -103,6 +103,21 @@ Clicar em um cartão abre o frame ampliado. Os botões do cartão levam ao tempo
 
 O Brief é a folha da IA; o PNG continua sendo a folha para humano.
 
+### Referência em vídeo (trecho A–B)
+
+No painel do feedback, além da imagem de referência, existe **Vídeo de referência**:
+
+1. Capture o frame, dite/escreva a observação e clique em **Escolher** no vídeo de referência.
+2. Escolha um vídeo curto (até 200 MB). O app abre o preview.
+3. Marque **A** e **B** pelos segundos (ou use **Usar atual** no ponto do player), com trecho de **0,5 a 30 s**.
+4. Escreva **O que copiar deste trecho** (ex.: zoom lento, corte seco no beat, transição de luz, cor quente).
+5. Clique em **Gerar trecho**. O servidor corta o trecho com ffmpeg e devolve **somente o clipe**; o vídeo original não fica armazenado.
+6. Salve o feedback. O clipe entra no Brief, no MCP, no pacote exportado e no prompt.
+
+O app guarda só o trecho (poucos segundos), não o vídeo inteiro. Cada ponto pode ter **uma imagem de referência** (até 6) e **um trecho de vídeo**.
+
+O MCP expõe `nexframe_get_reference_video` com `path`, `url`, `sha256`, `start`, `end`, `duration` e `note`. A IA deve copiar **os efeitos** (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo do vídeo de referência. O pacote exportado inclui `refs/001_video.mp4` e o prompt com o trecho.
+
 ### Conectar Claude / Antigravity (MCP)
 
 1. Clique em **IA** → **Publicar para IA**.
@@ -117,6 +132,7 @@ Ferramentas expostas:
 - `nexframe_get_brief` — lê o Brief completo; cada ponto tem `frame`, `framePath`, `frameSha256` e `frameUrl`.
 - `nexframe_get_frame` — devolve a imagem anotada de um ponto **junto com o caminho e o SHA-256 do frame**.
 - `nexframe_get_video` — caminho, URL e SHA-256 do vídeo.
+- `nexframe_get_reference_video` — caminho, URL, SHA-256 e trecho A–B do vídeo de referência de um ponto.
 - `nexframe_save_edit_plan` — salva o plano de edição (EDL/JSON) da IA.
 - `nexframe_render_audio` — renderiza a trilha sobre o vídeo e devolve o MP4.
 
@@ -284,6 +300,7 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 - O **Storyboard automático** usa a sua chave OpenAI e cobra por imagem gerada; a estimativa aparece no app. Sem chave, use o chat/MCP.
 - **ChatGPT/Gemini locais** não conectam no MCP local; use **Claude/Antigravity** ou copie o pedido e suba a imagem. O conector remoto automático é a fase de nuvem.
 - As imagens do storyboard são **pré-visualização**; revise e confirme os direitos antes de usar no vídeo final.
+- A **referência em vídeo** é um trecho curto (até 30 s): o app armazena só o clipe, não o vídeo original. O modelo de vídeo precisa saber copiar os efeitos; o Nex-Frame entrega o caminho, o trecho e a observação.
 
 ---
 

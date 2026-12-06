@@ -224,6 +224,48 @@
         <input type="file" id="refInput" accept="image/*" multiple hidden>
       </div>
 
+      <div class="ref-zone ref-video-zone" id="pointRefVideoZone">
+        <div class="ref-head">
+          <span class="ref-icon"><svg class="icon"><use href="#i-film"/></svg></span>
+          <div class="ref-copy">
+            <strong>Vídeo de referência <span>A–B</span></strong>
+            <span>Copie os efeitos de um trecho curto (até 30 s)</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="pointRefVideoBtn" type="button">
+            <svg class="icon"><use href="#i-upload"/></svg> <span id="pointRefVideoBtnLabel">Escolher</span>
+          </button>
+        </div>
+        <input type="file" id="pointRefVideoInput" accept="video/*" hidden>
+
+        <div class="ref-video-editor" id="pointRefVideoEditor" hidden>
+          <div class="ref-video-source" id="pointRefVideoSource" hidden>
+            <video id="pointRefVideoPreview" controls playsinline preload="metadata"></video>
+            <div class="ref-video-meta" id="pointRefVideoMeta"></div>
+            <div class="ref-video-trim">
+              <label>A <input id="pointRefVideoStart" type="number" min="0" step="0.1" inputmode="decimal"></label>
+              <button class="link-btn" id="pointRefVideoMarkA" type="button">Usar atual</button>
+              <label>B <input id="pointRefVideoEnd" type="number" min="0" step="0.1" inputmode="decimal"></label>
+              <button class="link-btn" id="pointRefVideoMarkB" type="button">Usar atual</button>
+              <button class="btn btn-quiet btn-sm" id="pointRefVideoPlay" type="button">Prévia A–B</button>
+              <button class="btn btn-outline btn-sm" id="pointRefVideoTrim" type="button">Gerar trecho</button>
+            </div>
+            <p class="ref-video-range" id="pointRefVideoRange"></p>
+          </div>
+
+          <label class="ref-video-note">O que copiar deste trecho
+            <textarea id="pointRefVideoNote" rows="2" placeholder="Ex.: zoom lento, corte seco no beat, transição de luz, cor quente…"></textarea>
+          </label>
+
+          <div class="ref-video-clip" id="pointRefVideoClip" hidden>
+            <video id="pointRefVideoClipPreview" controls playsinline preload="metadata"></video>
+            <div class="ref-video-clip-meta" id="pointRefVideoClipMeta"></div>
+            <button class="link-btn ref-video-remove" id="pointRefVideoRemove" type="button">Remover trecho</button>
+          </div>
+
+          <p class="ref-video-status" id="pointRefVideoStatus"></p>
+        </div>
+      </div>
+
       <button class="btn btn-primary btn-block btn-save" id="saveFeedbackBtn" type="button">
         <svg class="icon"><use href="#i-check"/></svg><span id="saveFeedbackLabel">Salvar feedback</span>
       </button>
