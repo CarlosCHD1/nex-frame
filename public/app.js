@@ -156,6 +156,7 @@
     openFolderBtn: $('#openFolderBtn'),
     downloadImageLink: $('#downloadImageLink'),
     downloadPackageBtn: $('#downloadPackageBtn'),
+    openPackageFolderBtn: $('#openPackageFolderBtn'),
     downloadHint: $('#downloadHint'),
     downloadFallback: $('#downloadFallback'),
     frameHint: $('#frameHint'),
@@ -251,6 +252,8 @@
     drawing: null,
     scrubbing: false,
     lastExport: null,
+    lastPackageDir: null,
+    packageProjectRef: null,
     lan: [],
     mic: { recognition: null, listening: false },
     videoFile: null,
@@ -713,6 +716,7 @@
         points: (stroke.points || []).map((point) => ({ x: point.x, y: point.y })),
       })),
       refs: (data.refs || []).slice(),
+      refInfo: (data.refInfo || []).slice(),
       referenceVideo: data.referenceVideo || null,
       sentiment: data.sentiment === 'keep' ? 'keep' : 'fix',
     };
@@ -911,6 +915,7 @@
         const source = await imageFileToDataURL(file);
         if (!state.draft) return;
         state.draft.refs.push(source);
+        state.draft.refInfo.push({ name: file.name, type: file.type || 'image/png', size: file.size || 0 });
         renderRefs();
       } catch (error) {
         console.warn(error);
@@ -924,13 +929,15 @@
     const list = els.refList;
     list.innerHTML = '';
     state.draft.refs.forEach((source, index) => {
+      const info = state.draft.refInfo[index] || {};
       const wrapper = document.createElement('div');
       wrapper.className = 'ref-thumb';
 
       const image = document.createElement('img');
       image.src = source;
-      image.alt = `Referência ${index + 1}`;
-      image.addEventListener('click', () => openLightbox(source, `Referência ${index + 1} · ${fmt(state.draft.time)}`));
+      image.alt = info.name ? `Referência ${index + 1}: ${info.name}` : `Referência ${index + 1}`;
+      image.title = info.name || `Referência ${index + 1}`;
+      image.addEventListener('click', () => openLightbox(source, info.name || `Referência ${index + 1} · ${fmt(state.draft.time)}`));
 
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -941,6 +948,7 @@
       remove.addEventListener('click', (event) => {
         event.stopPropagation();
         state.draft.refs.splice(index, 1);
+        state.draft.refInfo.splice(index, 1);
         renderRefs();
       });
 
@@ -1191,6 +1199,7 @@
       annotated: els.frameCanvas.toDataURL('image/png'),
       strokes: JSON.parse(JSON.stringify(state.draft.strokes)),
       refs: state.draft.refs.slice(),
+      refInfo: (state.draft.refInfo || []).slice(),
       referenceVideo: state.draft.referenceVideo ? JSON.parse(JSON.stringify(state.draft.referenceVideo)) : null,
       createdAt: state.draft.createdAt || now,
       updatedAt: now,
@@ -1226,6 +1235,7 @@
       frame: feedback.frame,
       strokes: feedback.strokes || [],
       refs: feedback.refs || [],
+      refInfo: feedback.refInfo || [],
       referenceVideo: feedback.referenceVideo || null,
       text: feedback.text || '',
       sentiment: feedback.sentiment || 'fix',
@@ -1547,10 +1557,11 @@
     lines.push(`# Feedback de vídeo — ${payload.video.file}`, '');
     lines.push(`- **Vídeo:** ${payload.video.file}`);
     lines.push(`- **Duração:** ${payload.video.duration}`);
+    if (payload.video.sha256) lines.push(`- **SHA-256 do vídeo:** ${payload.video.sha256}`);
     lines.push(`- **Exportado em:** ${fmtDate(payload.exportedAt)}`);
     lines.push(`- **Pontos:** ${payload.summary.total} (${payload.summary.adjust} para ajustar · ${payload.summary.keep} para manter)`);
     lines.push('');
-    lines.push('> Cada ponto indica o instante exato do vídeo. O frame anotado mostra, desenhado à mão, o que está errado; a imagem de referência mostra o resultado desejado.');
+    lines.push('> Cada ponto indica o instante exato do vídeo. O frame anotado mostra, desenhado à mão, o que está errado; as referências mostram o resultado desejado. As imagens são alvo visual; os vídeos A–B são referência de efeitos, não de conteúdo.');
     lines.push('');
     lines.push('---');
 
@@ -1577,6 +1588,7 @@
       if (issue.referenceVideo) {
         lines.push(
           `**Vídeo de referência (A–B):** \`${issue.referenceVideo.path}\` — ${fmt(issue.referenceVideo.start)} a ${fmt(issue.referenceVideo.end)}` +
+            (issue.referenceVideo.originalName ? ` (original: ${issue.referenceVideo.originalName})` : '') +
             (issue.referenceVideo.note ? ` — copiar os efeitos: ${issue.referenceVideo.note}` : ' — copiar apenas os efeitos do trecho.'),
         );
         lines.push('');
@@ -1590,6 +1602,10 @@
     });
 
     lines.push('');
+    if (payload.projectReference) {
+      lines.push(`**Vídeo de referência do projeto:** \`${payload.projectReference.path}\``);
+      lines.push('');
+    }
     lines.push('_Gerado pelo Nex-Frame._');
     return lines.join('\n');
   }
@@ -1598,21 +1614,27 @@
     const lines = [];
     lines.push('# Prompt para IA de vídeo', '');
     lines.push(`Corrija o vídeo **${payload.video.file}** (duração ${payload.video.duration}) seguindo o feedback abaixo.`);
+    if (payload.video.sha256) lines.push(`SHA-256 do vídeo: ${payload.video.sha256}.`);
+    if (payload.video.path) lines.push(`Caminho do vídeo no projeto: \`${payload.video.path}\`.`);
     lines.push('');
     lines.push('## Arquivos deste pacote', '');
-    lines.push('- `feedback.json` — pontos estruturados: timecode, descrição, caminho das imagens.');
+    lines.push('- `BRIEFING.md` — visão geral do projeto, pasta e como usar.');
+    lines.push('- `feedback.json` — pontos estruturados: timecode, descrição, imagens/vídeos de referência.');
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push(`- \`frames/\` — ${payload.issues.length} frame(s) do vídeo com as marcações feitas à mão.`);
-    lines.push('- `refs/` — imagens de referência do resultado desejado.');
-    lines.push('- `refs/` — vídeos de referência em trechos A–B (quando houver).');
+    lines.push('- `referencias/imagens/` — imagens de referência do resultado desejado (alvo visual).');
+    lines.push('- `referencias/videos/` — clipes A–B de referência de efeitos e o vídeo de referência do projeto (quando houver).');
+    lines.push('- `referencias/INDICE.md` e `.json` — índice das referências, com nomes originais e trechos.');
+    if (payload.sheet) lines.push(`- \`${payload.sheet}\` — folha única com os pontos e o prompt.`);
     lines.push('');
     lines.push('## Regras', '');
     lines.push('1. Altere **somente** os trechos indicados. Preserve enquadramento, movimento de câmera, luz, cor, áudio e duração de todo o restante — inclusive os pontos marcados como “Manter”.');
     lines.push('2. Use o timecode de cada ponto e o frame anotado (`frames/...`) para entender exatamente o que está marcado.');
-    lines.push('3. Quando houver imagem de referência (`refs/...`), trate-a como alvo visual do resultado.');
+    lines.push('3. Quando houver imagem de referência (`referencias/imagens/...`), trate-a como alvo visual do resultado.');
     lines.push('4. Mantenha a continuidade entre os planos: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
-    lines.push('6. Quando houver vídeo de referência (`refs/..._video.mp4`), copie apenas os efeitos do trecho A–B (movimento de câmera, corte, transição, ritmo, cor, textura); não copie o conteúdo do vídeo de referência.');
+    lines.push('6. Quando houver vídeo de referência (`referencias/videos/..._A..._B....mp4`), copie apenas os efeitos do trecho A–B (movimento de câmera, corte, transição, ritmo, cor, textura); não copie o conteúdo do vídeo de referência.');
+    lines.push('7. O vídeo original não está copiado no pacote; use o arquivo do projeto, o SHA-256 e o caminho informados no `BRIEFING.md`.');
     lines.push('');
     lines.push('## Pontos de feedback', '');
 
@@ -1630,6 +1652,7 @@
       if (issue.referenceVideo) {
         lines.push(
           `- Vídeo de referência (A–B, ${fmt(issue.referenceVideo.start)}–${fmt(issue.referenceVideo.end)}): \`${issue.referenceVideo.path}\`` +
+            (issue.referenceVideo.originalName ? ` (original: ${issue.referenceVideo.originalName})` : '') +
             (issue.referenceVideo.note ? ` — copiar os efeitos: ${issue.referenceVideo.note}` : ' — copiar apenas os efeitos.'),
         );
       }
@@ -1638,63 +1661,265 @@
       lines.push('');
     });
 
+    if (payload.projectReference) {
+      lines.push('## Vídeo de referência do projeto', '');
+      lines.push(`- \`${payload.projectReference.path}\``);
+      lines.push('- Use este vídeo como referência geral de efeitos do projeto, não como conteúdo a ser copiado.');
+      lines.push('');
+    }
+
     lines.push('---', '');
     lines.push('_Gerado pelo Nex-Frame._');
     return lines.join('\n');
   }
 
+  function packageFileBase(name, fallback) {
+    return slug(String(name || '').replace(/\.[^.]+$/, '')) || fallback;
+  }
+
+  function dataUrlExtension(dataUrl, fallback = 'mp4') {
+    const mime = (String(dataUrl || '').match(/^data:([^;,]+)/) || [])[1] || '';
+    return (
+      {
+        'video/mp4': 'mp4',
+        'video/webm': 'webm',
+        'video/quicktime': 'mov',
+        'video/x-matroska': 'mkv',
+        'video/ogg': 'ogv',
+      }[mime] || fallback
+    );
+  }
+
+  function fileToDataURL(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function fetchDataUrl(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return fileToDataURL(await response.blob());
+  }
+
+  async function collectProjectReference() {
+    const refs = state.published?.references || [];
+    const video = refs.find((ref) => ref.kind === 'video' || /\.(mp4|mov|webm|mkv)$/i.test(String(ref.file || '')));
+    if (video?.url) {
+      try {
+        return { name: video.name || 'video-referencia.mp4', dataUrl: await fetchDataUrl(video.url) };
+      } catch {
+        /* tenta o arquivo selecionado abaixo */
+      }
+    }
+    if (state.refVideoFile) {
+      try {
+        return { name: state.refVideoFile.name || 'video-referencia.mp4', dataUrl: await fileToDataURL(state.refVideoFile) };
+      } catch {
+        /* sem referencia de projeto */
+      }
+    }
+    return null;
+  }
+
+  function buildBriefing(payload) {
+    const lines = [];
+    lines.push(`# Briefing do projeto — ${payload.video.file}`, '');
+    lines.push(`- Pasta: \`${payload.folderName}\``);
+    lines.push(`- Vídeo: ${payload.video.file} · ${payload.video.duration} · ${payload.video.width || '?'}×${payload.video.height || '?'}`);
+    if (payload.video.sha256) lines.push(`- SHA-256 do vídeo: ${payload.video.sha256}`);
+    if (payload.video.path) lines.push(`- Caminho do vídeo no projeto: \`${payload.video.path}\``);
+    lines.push(`- Pontos: ${payload.summary.total} (${payload.summary.adjust} ajustar · ${payload.summary.keep} manter)`);
+    lines.push(`- Exportado em: ${fmtDate(payload.exportedAt)}`);
+    lines.push('');
+    lines.push('## O que tem nesta pasta', '');
+    lines.push('- `PROMPT-PARA-IA.md` — instruções principais para a IA.');
+    lines.push('- `feedback.json` — pontos, referências e caminhos em formato estruturado.');
+    lines.push('- `feedback.md` — os mesmos pontos em texto.');
+    lines.push('- `frames/` — frame anotado de cada ponto.');
+    lines.push('- `referencias/imagens/` — cópias das imagens de referência.');
+    lines.push('- `referencias/videos/` — clipes dos trechos A–B e o vídeo de referência do projeto (quando houver).');
+    lines.push('- `referencias/INDICE.md` e `.json` — índice de todas as referências.');
+    if (payload.sheet) lines.push(`- \`${payload.sheet}\` — folha única com os pontos e o prompt impresso.`);
+    lines.push('');
+    lines.push('## Como a IA deve usar', '');
+    lines.push('1. Leia o `PROMPT-PARA-IA.md` e o `feedback.json` antes de editar.');
+    lines.push('2. Use cada frame de `frames/` e o timecode do ponto para localizar o ajuste.');
+    lines.push('3. As imagens em `referencias/imagens/` são alvo visual do resultado desejado.');
+    lines.push('4. Os vídeos em `referencias/videos/` são referência de EFEITOS (movimento, corte, transição, ritmo, cor, textura); não copie o conteúdo deles.');
+    lines.push('5. Preserve o restante do vídeo. Entregue o vídeo completo, sem as marcações desenhadas.');
+    lines.push('6. O vídeo original não é copiado nesta pasta; use o arquivo do projeto, o caminho e o SHA-256 acima.');
+    lines.push('');
+    lines.push('## Referências', '');
+    if (!payload.references.length && !payload.projectReference) {
+      lines.push('Nenhuma referência adicional neste projeto.');
+    } else {
+      payload.references.forEach((ref) => {
+        const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
+        let line = `- ${place} — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: \`${ref.path}\``;
+        if (ref.originalName) line += ` (original: ${ref.originalName})`;
+        if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)}`;
+        if (ref.note) line += ` — copiar: ${ref.note}`;
+        lines.push(line);
+      });
+    }
+    lines.push('');
+    lines.push('## Pontos', '');
+    payload.issues.forEach((issue) => {
+      lines.push(`### ${String(issue.number).padStart(2, '0')}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
+      if (issue.description) lines.push(issue.description);
+      lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      issue.referenceItems.forEach((item) => {
+        let line = `- ${item.type === 'image' ? 'Imagem' : 'Vídeo'} de referência: \`${item.path}\``;
+        if (item.originalName) line += ` (original: ${item.originalName})`;
+        if (item.type === 'video') line += ` — A ${fmt(item.start)} a B ${fmt(item.end)}`;
+        if (item.note) line += ` — copiar: ${item.note}`;
+        lines.push(line);
+      });
+      lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  function buildReferenceIndex(payload) {
+    const lines = ['# Índice de referências', '', `Projeto: ${payload.video.file}`, ''];
+    if (!payload.references.length && !payload.projectReference) {
+      lines.push('Nenhuma referência adicional neste projeto.');
+      return lines.join('\n');
+    }
+    payload.references.forEach((ref) => {
+      const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
+      let line = `- ${place} — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: \`${ref.path}\``;
+      if (ref.originalName) line += ` — original: ${ref.originalName}`;
+      if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)} (${Number(ref.duration || 0).toFixed(1)} s)`;
+      if (ref.note) line += ` — copiar: ${ref.note}`;
+      lines.push(line);
+    });
+    return lines.join('\n');
+  }
+
+  function buildReferenceIndexJson(payload) {
+    return JSON.stringify(
+      {
+        project: payload.folderName,
+        video: payload.video.file,
+        references: payload.references,
+        projectReference: payload.projectReference,
+      },
+      null,
+      2,
+    );
+  }
+
   function buildExportPayload() {
     const items = state.feedbacks.slice().sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0));
     const videoName = (state.file && state.file.name) || 'video.mp4';
-    const folderName = `${slug(videoName.replace(/\.[^.]+$/, ''))}-feedback-${stampNow()}`;
+    const folderName = `${slug(videoName.replace(/\.[^.]+$/, ''))}-briefing-${stampNow()}`;
     const entries = [];
     const issues = [];
+    const references = [];
 
     items.forEach((feedback, index) => {
       const number = String(index + 1).padStart(3, '0');
       const fileTimecode = fmt(feedback.time).replace(/:/g, '-');
+      const timecode = fmt(feedback.time);
       const framePath = `frames/${number}_${fileTimecode}.png`;
       entries.push({ name: framePath, bytes: dataUrlToBytes(feedback.annotated || feedback.frame) });
 
       const referenceImages = [];
+      const referenceItems = [];
       (feedback.refs || []).forEach((source, refIndex) => {
-        const referencePath = `refs/${number}_${String.fromCharCode(97 + refIndex)}.png`;
+        const info = (feedback.refInfo || [])[refIndex] || {};
+        const base = packageFileBase(info.name, `referencia-${refIndex + 1}`);
+        const referencePath = `referencias/imagens/${number}_${fileTimecode}_ref${String(refIndex + 1).padStart(2, '0')}_${base}.png`;
         entries.push({ name: referencePath, bytes: dataUrlToBytes(source) });
         referenceImages.push(referencePath);
+        const item = {
+          type: 'image',
+          path: referencePath,
+          originalName: info.name || '',
+          originalType: info.type || '',
+          size: Number(info.size) || 0,
+        };
+        referenceItems.push(item);
+        references.push({ ...item, point: index + 1, timecode });
       });
 
       let referenceVideo = null;
       if (feedback.referenceVideo?.dataUrl) {
-        const videoPath = `refs/${number}_video.mp4`;
-        entries.push({ name: videoPath, bytes: dataUrlToBytes(feedback.referenceVideo.dataUrl) });
+        const ref = feedback.referenceVideo;
+        const base = packageFileBase(ref.name, 'video-referencia');
+        const startLabel = fmt(ref.start).replace(/:/g, '-');
+        const endLabel = fmt(ref.end).replace(/:/g, '-');
+        const videoPath = `referencias/videos/${number}_${fileTimecode}_A${startLabel}_B${endLabel}_${base}.mp4`;
+        entries.push({ name: videoPath, bytes: dataUrlToBytes(ref.dataUrl) });
         referenceVideo = {
-          name: feedback.referenceVideo.name || 'referencia.mp4',
+          name: ref.name || 'referencia.mp4',
           path: videoPath,
-          start: Number(feedback.referenceVideo.start) || 0,
-          end: Number(feedback.referenceVideo.end) || 0,
-          duration: Number(feedback.referenceVideo.duration) || 0,
-          note: String(feedback.referenceVideo.note || ''),
-          sha256: feedback.referenceVideo.sha256 || '',
-          mime: feedback.referenceVideo.mime || 'video/mp4',
+          start: Number(ref.start) || 0,
+          end: Number(ref.end) || 0,
+          duration: Number(ref.duration) || 0,
+          note: String(ref.note || ''),
+          sha256: ref.sha256 || '',
+          mime: ref.mime || 'video/mp4',
+          originalName: ref.name || '',
         };
+        const item = {
+          type: 'video',
+          path: videoPath,
+          start: referenceVideo.start,
+          end: referenceVideo.end,
+          duration: referenceVideo.duration,
+          note: referenceVideo.note,
+          originalName: referenceVideo.name,
+          sha256: referenceVideo.sha256,
+        };
+        referenceItems.push(item);
+        references.push({ ...item, point: index + 1, timecode });
       }
 
       issues.push({
         number: index + 1,
         timestampSeconds: Math.round(feedback.time * 100) / 100,
-        timecode: fmt(feedback.time),
+        timecode,
         intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
         description: feedback.text || '',
         annotatedFrame: framePath,
         referenceImages,
+        referenceItems,
         referenceVideo,
         drawings: summarizeDrawings(feedback.strokes),
       });
     });
 
+    let projectReference = null;
+    if (state.packageProjectRef?.dataUrl) {
+      const base = packageFileBase(state.packageProjectRef.name, 'video-referencia-projeto');
+      const ext = dataUrlExtension(state.packageProjectRef.dataUrl);
+      const projectPath = `referencias/videos/projeto_${base}.${ext}`;
+      entries.push({ name: projectPath, bytes: dataUrlToBytes(state.packageProjectRef.dataUrl) });
+      projectReference = {
+        type: 'video',
+        scope: 'projeto',
+        name: state.packageProjectRef.name || 'video-referencia.mp4',
+        path: projectPath,
+        note: 'Referência geral de efeitos do projeto.',
+      };
+      references.push(projectReference);
+    }
+
+    const sheet = state.lastExport?.dataUrl ? 'FOLHA-FEEDBACK.png' : null;
+    if (sheet) {
+      entries.push({ name: sheet, bytes: dataUrlToBytes(state.lastExport.dataUrl) });
+    }
+
     const payload = {
       source: 'Nex-Frame',
-      version: 1,
+      version: 2,
+      folderName,
       exportedAt: new Date().toISOString(),
       video: {
         file: videoName,
@@ -1702,9 +1927,15 @@
         duration: fmt(state.duration),
         width: state.width || null,
         height: state.height || null,
+        sha256: state.videoHash || state.published?.video?.sha256 || '',
+        path: state.published?.video?.path || '',
+        url: state.published?.video?.url || '',
       },
+      sheet,
+      projectReference,
+      references,
       instructions:
-        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode exato, o frame anotado e, quando houver, imagens de referência. Quando houver vídeo de referência (refs/...), copie apenas os EFEITOS desse trecho (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo. Preserve todo o restante do vídeo.',
+        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode, o frame anotado e, quando houver, imagens de referência. As imagens em referencias/imagens são alvo visual. Os vídeos em referencias/videos são referência de EFEITOS (movimento de câmera, corte, transição, ritmo, cor, textura); nunca copie o conteúdo. Preserve todo o restante do vídeo.',
       summary: {
         total: issues.length,
         adjust: issues.filter((issue) => issue.intent === 'adjust').length,
@@ -1716,6 +1947,9 @@
     entries.push({ name: 'feedback.json', bytes: encoder.encode(JSON.stringify(payload, null, 2)) });
     entries.push({ name: 'feedback.md', bytes: encoder.encode(buildMarkdown(payload)) });
     entries.push({ name: 'PROMPT-PARA-IA.md', bytes: encoder.encode(buildPrompt(payload)) });
+    entries.push({ name: 'BRIEFING.md', bytes: encoder.encode(buildBriefing(payload)) });
+    entries.push({ name: 'referencias/INDICE.md', bytes: encoder.encode(buildReferenceIndex(payload)) });
+    entries.push({ name: 'referencias/INDICE.json', bytes: encoder.encode(buildReferenceIndexJson(payload)) });
 
     return { folderName, entries, payload };
   }
@@ -2258,7 +2492,7 @@
     if (meta.video && meta.video.sha256) lines.push(`SHA-256 do vídeo: ${meta.video.sha256}.`);
     lines.push('');
     lines.push(
-      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado. O vídeo de referência (trecho A–B), quando houver, está no pacote exportado e indicado no ponto.',
+      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado. O vídeo de referência (trecho A–B), quando houver, está em `referencias/videos/` no pacote exportado.',
     );
     lines.push('');
     lines.push('Regras:');
@@ -2268,7 +2502,7 @@
     lines.push('4. Mantenha a continuidade: o resultado deve parecer o mesmo vídeo, não uma nova geração.');
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
     lines.push('6. A imagem desta folha está anexada. Não procure arquivos no disco nem tente adivinhar o vídeo pelo nome; use a imagem e o vídeo fornecidos.');
-    lines.push('7. Quando houver vídeo de referência A–B, copie apenas os efeitos (movimento de câmera, corte, transição, ritmo, cor, textura) do trecho; nunca o conteúdo.');
+    lines.push('7. Quando houver vídeo de referência A–B em `referencias/videos/`, copie apenas os efeitos (movimento de câmera, corte, transição, ritmo, cor, textura) do trecho; nunca o conteúdo.');
     lines.push('');
     lines.push('Pontos:');
     points.forEach((point) => {
@@ -2452,6 +2686,8 @@
 
       const blobUrl = file ? null : URL.createObjectURL(dataUrlToBlob(dataUrl));
       state.lastExport = { name, file, dir, dataUrl, blobUrl, prompt, points, meta };
+      state.lastPackageDir = null;
+      els.openPackageFolderBtn.hidden = true;
       showExportModal();
       toast(file ? 'Imagem salva na pasta exports.' : 'Imagem pronta: baixe o PNG.', { icon: 'i-image' });
     } catch (error) {
@@ -2529,6 +2765,7 @@
       els.downloadFallback.setAttribute('download', data.name);
     }
     els.openFolderBtn.hidden = !hasFile || !isLocalHost();
+    els.openPackageFolderBtn.hidden = !state.lastPackageDir || !isLocalHost();
     els.copyPathBtn.disabled = !hasFile;
     els.copyPromptBtn.disabled = !data.prompt;
     els.copyPromptPathBtn.disabled = !data.prompt;
@@ -2558,6 +2795,23 @@
     }
   }
 
+  async function openPackageFolder() {
+    if (!state.lastPackageDir) return;
+    try {
+      const response = await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: state.lastPackageDir }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      toast('Pasta do projeto aberta no Explorador.', { icon: 'i-folder' });
+    } catch (error) {
+      console.warn(error);
+      toast('Não consegui abrir a pasta do projeto.', { kind: 'warn', icon: 'i-info', duration: 7000 });
+    }
+  }
+
   async function downloadFullPackage() {
     if (!state.feedbacks.length) {
       toast('Salve pelo menos um feedback antes de baixar o pacote.', { kind: 'warn' });
@@ -2565,8 +2819,13 @@
     }
     const button = els.downloadPackageBtn;
     button.disabled = true;
-    toast('Gerando o pacote completo…', { icon: 'i-export', duration: 8000 });
+    toast('Reunindo referências, briefing e prompt…', { icon: 'i-export', duration: 8000 });
     try {
+      try {
+        state.packageProjectRef = await collectProjectReference();
+      } catch {
+        state.packageProjectRef = null;
+      }
       const data = buildExportPayload();
       let dir = null;
       try {
@@ -2586,18 +2845,23 @@
       }
 
       if (dir) {
+        state.lastPackageDir = dir;
+        els.openPackageFolderBtn.hidden = !isLocalHost();
         triggerDownload(downloadUrl(dir), `${data.folderName}.zip`);
       } else {
+        state.lastPackageDir = null;
+        els.openPackageFolderBtn.hidden = true;
         const url = URL.createObjectURL(makeZip(data.entries));
         triggerDownload(url, `${data.folderName}.zip`);
         setTimeout(() => URL.revokeObjectURL(url), 6000);
       }
-      toast('Baixando o pacote completo…', { icon: 'i-download' });
+      toast('Pacote do projeto pronto: referências, briefing e prompt.', { icon: 'i-download', duration: 8000 });
     } catch (error) {
       console.error(error);
       toast(`Não consegui gerar o pacote: ${error.message}`, { kind: 'error' });
     } finally {
       button.disabled = false;
+      state.packageProjectRef = null;
     }
   }
 
@@ -2896,6 +3160,7 @@
         note: feedback.text || '',
         annotated: feedback.annotated || feedback.frame || '',
         refs: feedback.refs || [],
+        refInfo: feedback.refInfo || [],
         referenceVideo: feedback.referenceVideo || null,
         strokes: feedback.strokes || [],
         createdAt: feedback.createdAt ? new Date(feedback.createdAt).toISOString() : null,
@@ -3438,6 +3703,7 @@
       if (event.target === els.exportModal) els.exportModal.hidden = true;
     });
     els.openFolderBtn.addEventListener('click', openExportFolder);
+    els.openPackageFolderBtn.addEventListener('click', openPackageFolder);
     els.downloadPackageBtn.addEventListener('click', downloadFullPackage);
     els.copyPromptBtn.addEventListener('click', async () => {
       const prompt = state.lastExport && state.lastExport.prompt;

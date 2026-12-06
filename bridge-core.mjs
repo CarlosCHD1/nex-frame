@@ -229,9 +229,13 @@ export async function publishProject(meta) {
     for (let refIndex = 0; refIndex < inputRefs.length; refIndex += 1) {
       const saved = await saveDataAsset(dir, path.join('refs', `${prefix}-${String.fromCharCode(97 + refIndex)}.png`), inputRefs[refIndex]);
       if (saved) {
+        const info = Array.isArray(input.refInfo) ? input.refInfo[refIndex] : null;
         refs.push({
           file: saved.relative,
           url: projectUrl(projectId, saved.relative),
+          name: String(info?.name || ''),
+          type: String(info?.type || 'image/png'),
+          size: Number(info?.size) || saved.bytes,
         });
       }
     }

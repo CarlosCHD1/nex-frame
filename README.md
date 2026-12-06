@@ -116,7 +116,29 @@ No painel do feedback, além da imagem de referência, existe **Vídeo de refer�
 
 O app guarda só o trecho (poucos segundos), não o vídeo inteiro. Cada ponto pode ter **uma imagem de referência** (até 6) e **um trecho de vídeo**.
 
-O MCP expõe `nexframe_get_reference_video` com `path`, `url`, `sha256`, `start`, `end`, `duration` e `note`. A IA deve copiar **os efeitos** (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo do vídeo de referência. O pacote exportado inclui `refs/001_video.mp4` e o prompt com o trecho.
+O MCP expõe `nexframe_get_reference_video` com `path`, `url`, `sha256`, `start`, `end`, `duration` e `note`. A IA deve copiar **os efeitos** (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo do vídeo de referência. O pacote exportado inclui o clipe em `referencias/videos/` e o prompt com o trecho.
+
+### Pacote final do projeto
+
+Ao clicar em **Exportar para IA → Baixar pacote completo**, o app reúne tudo em uma pasta:
+
+```
+exports/<projeto>-briefing-<data>/
+├── BRIEFING.md                 ← visão geral, caminhos e como a IA deve usar
+├── PROMPT-PARA-IA.md           ← prompt principal
+├── feedback.json               ← pontos, referências e caminhos
+├── feedback.md                 ← pontos em texto
+├── FOLHA-FEEDBACK.png          ← folha única com o prompt impresso
+├── frames/                     ← frame anotado de cada ponto
+└── referencias/
+    ├── INDICE.md / INDICE.json ← índice de todas as referências
+    ├── imagens/                ← cópias das imagens, com o nome original
+    └── videos/                 ← clipes A–B e vídeo de referência do projeto
+```
+
+Cada referência é copiada com o **nome original** (as imagens são convertidas para PNG; os vídeos A–B viram MP4; o vídeo de referência do projeto mantém a extensão). O botão **Abrir pasta do projeto** abre a pasta no Explorador.
+
+O navegador não expõe o caminho original dos arquivos (Downloads, Documentos, Área de Trabalho). O app copia **o conteúdo que você selecionou** para essa pasta; os arquivos originais continuam onde estão. O vídeo principal do projeto não é copiado (pode ser grande); o `BRIEFING.md` traz nome, caminho no projeto e SHA-256.
 
 ### Conectar Claude / Antigravity (MCP)
 
