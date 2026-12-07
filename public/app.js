@@ -156,6 +156,7 @@
     openFolderBtn: $('#openFolderBtn'),
     downloadImageLink: $('#downloadImageLink'),
     downloadPackageBtn: $('#downloadPackageBtn'),
+    openBoardBtn: $('#openBoardBtn'),
     openPackageFolderBtn: $('#openPackageFolderBtn'),
     downloadHint: $('#downloadHint'),
     downloadFallback: $('#downloadFallback'),
@@ -1619,6 +1620,8 @@
     lines.push('');
     lines.push('## Arquivos deste pacote', '');
     lines.push('- `BRIEFING.md` — visão geral do projeto, pasta e como usar.');
+    lines.push('- `QUADRO.html` — quadro editável com todos os frames, comentários e referências.');
+    lines.push('- `QUADRO.md` / `quadro.json` — quadro em texto e em dados para a IA.');
     lines.push('- `feedback.json` — pontos estruturados: timecode, descrição, imagens/vídeos de referência.');
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push(`- \`frames/\` — ${payload.issues.length} frame(s) do vídeo com as marcações feitas à mão.`);
@@ -1737,6 +1740,8 @@
     lines.push('');
     lines.push('## O que tem nesta pasta', '');
     lines.push('- `PROMPT-PARA-IA.md` — instruções principais para a IA.');
+    lines.push('- `QUADRO.html` — quadro visual editável (abre no navegador, sem Figma/Word).');
+    lines.push('- `QUADRO.md` / `quadro.json` — o mesmo quadro em texto e em dados para a IA.');
     lines.push('- `feedback.json` — pontos, referências e caminhos em formato estruturado.');
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push('- `frames/` — frame anotado de cada ponto.');
@@ -1752,6 +1757,7 @@
     lines.push('4. Os vídeos em `referencias/videos/` são referência de EFEITOS (movimento, corte, transição, ritmo, cor, textura); não copie o conteúdo deles.');
     lines.push('5. Preserve o restante do vídeo. Entregue o vídeo completo, sem as marcações desenhadas.');
     lines.push('6. O vídeo original não é copiado nesta pasta; use o arquivo do projeto, o caminho e o SHA-256 acima.');
+    lines.push('7. Abra o `QUADRO.html` no navegador para revisar e editar o quadro; baixe o HTML editado e o JSON no próprio quadro.');
     lines.push('');
     lines.push('## Referências', '');
     if (!payload.references.length && !payload.projectReference) {
@@ -1934,6 +1940,7 @@
       sheet,
       projectReference,
       references,
+      board: 'QUADRO.html',
       instructions:
         'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode, o frame anotado e, quando houver, imagens de referência. As imagens em referencias/imagens são alvo visual. Os vídeos em referencias/videos são referência de EFEITOS (movimento de câmera, corte, transição, ritmo, cor, textura); nunca copie o conteúdo. Preserve todo o restante do vídeo.',
       summary: {
@@ -1947,11 +1954,254 @@
     entries.push({ name: 'feedback.json', bytes: encoder.encode(JSON.stringify(payload, null, 2)) });
     entries.push({ name: 'feedback.md', bytes: encoder.encode(buildMarkdown(payload)) });
     entries.push({ name: 'PROMPT-PARA-IA.md', bytes: encoder.encode(buildPrompt(payload)) });
+    entries.push({ name: 'QUADRO.html', bytes: encoder.encode(buildBoardHtml(payload)) });
+    entries.push({ name: 'QUADRO.md', bytes: encoder.encode(buildBoardMarkdown(payload)) });
+    entries.push({ name: 'quadro.json', bytes: encoder.encode(JSON.stringify(payload, null, 2)) });
     entries.push({ name: 'BRIEFING.md', bytes: encoder.encode(buildBriefing(payload)) });
     entries.push({ name: 'referencias/INDICE.md', bytes: encoder.encode(buildReferenceIndex(payload)) });
     entries.push({ name: 'referencias/INDICE.json', bytes: encoder.encode(buildReferenceIndexJson(payload)) });
 
     return { folderName, entries, payload };
+  }
+
+  /* ---------------------------------------------------------
+     Quadro editável do projeto (HTML + Markdown + JSON)
+     --------------------------------------------------------- */
+
+  function boardEscape(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }[char]));
+  }
+
+  function buildBoardMarkdown(payload) {
+    const lines = [];
+    lines.push(`# Quadro do projeto — ${payload.video.file}`, '');
+    lines.push(`- Pasta: \`${payload.folderName}\``);
+    lines.push(`- Vídeo: ${payload.video.file} · ${payload.video.duration}`);
+    if (payload.video.sha256) lines.push(`- SHA-256: ${payload.video.sha256}`);
+    if (payload.video.path) lines.push(`- Caminho: \`${payload.video.path}\``);
+    lines.push(`- Pontos: ${payload.summary.total} (${payload.summary.adjust} ajustar · ${payload.summary.keep} manter)`);
+    lines.push(`- Exportado: ${fmtDate(payload.exportedAt)}`);
+    lines.push('');
+    lines.push('> Este quadro reúne os frames anotados, os comentários, as imagens e os vídeos de referência e o prompt. O `QUADRO.html` é a versão visual editável; o `quadro.json` é a versão estruturada.');
+    lines.push('');
+    payload.issues.forEach((issue) => {
+      lines.push(`## ${String(issue.number).padStart(2, '0')}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
+      lines.push('');
+      lines.push(issue.description || '(sem comentário)');
+      lines.push('');
+      lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      issue.referenceItems.forEach((item) => {
+        let line = `- ${item.type === 'image' ? 'Imagem' : 'Vídeo'} de referência: \`${item.path}\``;
+        if (item.originalName) line += ` (original: ${item.originalName})`;
+        if (item.type === 'video') line += ` — A ${fmt(item.start)} a B ${fmt(item.end)}`;
+        if (item.note) line += ` — copiar: ${item.note}`;
+        lines.push(line);
+      });
+      lines.push('');
+    });
+    if (payload.projectReference) {
+      lines.push('## Vídeo de referência do projeto', '', `- \`${payload.projectReference.path}\``, '');
+    }
+    lines.push('## Prompt para IA', '', '```text', buildPrompt(payload), '```', '');
+    if (payload.sheet) lines.push(`## Folha`, '', `- \`${payload.sheet}\``, '');
+    lines.push('_Gerado pelo Nex-Frame._');
+    return lines.join('\n');
+  }
+
+  function buildBoardHtml(payload) {
+    const items = state.feedbacks.slice().sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0));
+    const cards = payload.issues.map((issue, index) => {
+      const feedback = items[index] || {};
+      const frame = feedback.annotated || feedback.frame || '';
+      const refs = (feedback.refs || []).map((source, refIndex) => {
+        const info = (feedback.refInfo || [])[refIndex] || {};
+        return `<figure class="ref"><img src="${boardEscape(source)}" alt="${boardEscape(info.name || 'Referência')}"><figcaption>${boardEscape(info.name || `Referência ${refIndex + 1}`)}</figcaption></figure>`;
+      }).join('');
+      const video = feedback.referenceVideo;
+      const videoBlock = video?.dataUrl
+        ? `<div class="point-video"><video controls preload="metadata" src="${boardEscape(video.dataUrl)}"></video><div class="video-meta">A ${fmt(video.start)} a B ${fmt(video.end)} · ${Number(video.duration || 0).toFixed(1)} s${video.originalName ? ` · original: ${boardEscape(video.originalName)}` : ''}</div><div class="note" contenteditable="true" data-edit="ponto-${issue.number}-video-note" data-label="Efeitos a copiar do vídeo do ponto ${issue.number}">${boardEscape(video.note || 'Descreva o efeito a copiar deste trecho.')}</div></div>`
+        : '';
+      const drawings = describeDrawings(issue.drawings);
+      return `<article class="card" id="ponto-${issue.number}">
+        <div class="card-head"><span class="num">${String(issue.number).padStart(2, '0')}</span><span class="time">${boardEscape(issue.timecode)}</span><span class="tag ${issue.intent === 'keep' ? 'keep' : 'adjust'}">${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}</span></div>
+        ${frame ? `<div class="frame"><img src="${boardEscape(frame)}" alt="Frame ${boardEscape(issue.timecode)}"></div>` : ''}
+        <div class="comment" contenteditable="true" data-edit="ponto-${issue.number}-comentario" data-label="Comentário do ponto ${issue.number}">${boardEscape(issue.description || '')}</div>
+        ${drawings ? `<p class="marks">Marcações: ${boardEscape(drawings)}</p>` : ''}
+        ${refs ? `<div class="refs">${refs}</div>` : ''}
+        ${videoBlock}
+      </article>`;
+    }).join('');
+
+    const projectRef = state.packageProjectRef?.dataUrl
+      ? `<section class="board-section"><h2>Vídeo de referência do projeto</h2><video controls preload="metadata" src="${boardEscape(state.packageProjectRef.dataUrl)}"></video><p class="small">${boardEscape(state.packageProjectRef.name || 'Referência do projeto')}</p><div class="note" contenteditable="true" data-edit="projeto-video-note" data-label="Efeitos a copiar do vídeo de referência do projeto">Use este vídeo como referência geral de efeitos (movimento, corte, transição, ritmo, cor). Não copie o conteúdo.</div></section>`
+      : '';
+    const sheet = state.lastExport?.dataUrl
+      ? `<section class="board-section"><h2>Folha do projeto</h2><img class="sheet" src="${boardEscape(state.lastExport.dataUrl)}" alt="Folha do projeto"></section>`
+      : '';
+    const prompt = buildPrompt(payload);
+    const refsIndex = payload.references.length
+      ? payload.references.map((ref) => {
+          const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
+          let line = `<li><b>${place}</b> — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: <code>${boardEscape(ref.path)}</code>`;
+          if (ref.originalName) line += ` <span class="small">(original: ${boardEscape(ref.originalName)})</span>`;
+          if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)}`;
+          if (ref.note) line += ` — copiar: ${boardEscape(ref.note)}`;
+          return `${line}</li>`;
+        }).join('')
+      : '<li>Nenhuma referência adicional.</li>';
+    const data = JSON.stringify(payload).replace(/</g, '\\u003c');
+
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${boardEscape(payload.video.file)} — Quadro Nex-Frame</title>
+<style>
+:root{--bg:#F6F3ED;--card:#fff;--ink:#2E2924;--muted:#847A6E;--line:#E6DED2;--accent:#FF4D0D;--accent-soft:#FFF1E8;--green:#2C7A4B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+.wrap{max-width:1360px;margin:0 auto;padding:24px 24px 60px}
+.hero{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;padding:22px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(135deg,#fff 0%,#FBF7F0 100%)}
+.brand{font-weight:800;letter-spacing:-.03em;font-size:18px;white-space:nowrap}
+.brand i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--accent);margin-right:7px}
+.hero h1{margin:0;font-size:30px;letter-spacing:-.03em;line-height:1.1}
+.hero .sub{margin:8px 0 0;color:var(--muted);font-size:13px}
+.meta{margin:10px 0 0;color:var(--muted);font-size:12px}
+.meta code{font-size:11px;word-break:break-all}
+.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.btn{border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#fff;color:var(--ink);font:inherit;font-size:12px;font-weight:650;cursor:pointer}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btn.primary:hover{background:#E94304;color:#fff}
+.toolbar{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;gap:12px;align-items:center;margin:14px 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(246,243,237,.94);backdrop-filter:blur(8px)}
+.toolbar .hint{color:var(--muted);font-size:11.5px}
+.toolbar .buttons{display:flex;gap:6px;flex-wrap:wrap}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:0 0 18px}
+.stat{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.stat b{display:block;font-size:22px;letter-spacing:-.03em}
+.stat span{color:var(--muted);font-size:11px}
+.board-section{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:#fff}
+.board-section h2{margin:0 0 10px;font-size:16px;letter-spacing:-.02em}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden;break-inside:avoid}
+.card-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:800}
+.time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.tag{margin-left:auto;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em}
+.tag.adjust{background:#FFF1E8;color:#C13E05}
+.tag.keep{background:#EAF6EF;color:var(--green)}
+.frame{background:#F1ECE3}
+.frame img{display:block;width:100%;max-height:520px;object-fit:contain}
+.comment{margin:0;padding:12px 13px 0;font-size:13px;line-height:1.55;white-space:pre-wrap}
+.marks{margin:8px 13px 0;color:var(--muted);font-size:11.5px}
+.refs{display:flex;flex-wrap:wrap;gap:8px;padding:10px 13px 0}
+.ref{width:96px;margin:0}
+.ref img{display:block;width:96px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.ref figcaption{font-size:9.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+.point-video{padding:10px 13px 13px}
+.point-video video,.board-section video{display:block;width:100%;max-height:260px;border-radius:10px;background:#0D0B09;border:1px solid var(--line)}
+.video-meta{color:var(--muted);font-size:10.5px;margin:5px 0 6px}
+.note{padding:9px 10px;border:1px dashed var(--line);border-radius:9px;background:#FCFAF6;font-size:12px;white-space:pre-wrap}
+[contenteditable="true"]{outline:none;cursor:text;border-radius:6px}
+[contenteditable="true"]:focus{box-shadow:0 0 0 2px var(--accent-soft);background:#FFFBF7}
+.hero h1[contenteditable="true"]{border-bottom:1px dashed transparent}
+.hero h1[contenteditable="true"]:focus{border-bottom-color:var(--accent)}
+pre.prompt{margin:0;padding:14px;border:1px solid var(--line);border-radius:12px;background:#FCFAF6;white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Consolas,monospace}
+.refs-index{margin:0;padding-left:18px;font-size:12px;line-height:1.6}
+.refs-index code{font-size:11px;word-break:break-all}
+.small{color:var(--muted);font-size:11px}
+.sheet{display:block;width:100%;max-height:700px;object-fit:contain;border-radius:10px;border:1px solid var(--line)}
+footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
+@media (max-width:900px){.hero{flex-direction:column}.grid{grid-template-columns:1fr}.summary{grid-template-columns:repeat(2,1fr)}}
+@media print{body{background:#fff}.toolbar,.actions,.hint{display:none!important}.wrap{max-width:none;padding:0}.hero,.board-section,.card{border-color:#ddd}.grid{grid-template-columns:repeat(2,1fr)}.card{page-break-inside:avoid}video{display:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="brand"><i></i>Nex-Frame</div>
+      <h1 contenteditable="true" data-edit="projeto-titulo" data-label="Título do projeto">${boardEscape(payload.video.file)}</h1>
+      <p class="sub" contenteditable="true" data-edit="projeto-resumo" data-label="Resumo do projeto">Quadro editável do projeto: frames, comentários, referências, vídeos e prompt.</p>
+      <p class="meta">Duração ${boardEscape(payload.video.duration)} · ${payload.summary.total} ponto(s) · ${payload.summary.adjust} ajustar · ${payload.summary.keep} manter${payload.video.sha256 ? ` · SHA-256 <code>${boardEscape(payload.video.sha256)}</code>` : ''}</p>
+      ${payload.video.path ? `<p class="meta">Vídeo no projeto: <code>${boardEscape(payload.video.path)}</code></p>` : ''}
+      ${payload.video.url ? `<p class="meta"><a href="${boardEscape(payload.video.url)}" target="_blank" rel="noopener">Abrir vídeo no projeto</a></p>` : ''}
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="save-board" type="button">Baixar quadro editado</button>
+      <button class="btn" id="save-edits" type="button">Baixar edições (JSON)</button>
+      <button class="btn" id="print-board" type="button">Imprimir / PDF</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <span class="hint">Edite os textos diretamente no quadro. Use <b>Baixar quadro editado</b> para salvar o HTML com as alterações; o JSON e o Markdown também são gerados na pasta.</span>
+    <div class="buttons">
+      <button class="btn" id="save-board-2" type="button">Salvar quadro</button>
+      <button class="btn" id="save-edits-2" type="button">Salvar edições</button>
+      <button class="btn" id="print-board-2" type="button">PDF</button>
+    </div>
+  </div>
+
+  <div class="summary">
+    <div class="stat"><b>${payload.summary.total}</b><span>pontos</span></div>
+    <div class="stat"><b>${payload.summary.adjust}</b><span>ajustar</span></div>
+    <div class="stat"><b>${payload.summary.keep}</b><span>manter</span></div>
+    <div class="stat"><b>${payload.references.length}</b><span>referências copiadas</span></div>
+  </div>
+
+  <section class="prompt"><h2 style="font-size:16px;margin:0 0 10px">Prompt para IA</h2><pre class="prompt" contenteditable="true" data-edit="prompt-ia" data-label="Prompt para IA">${boardEscape(prompt)}</pre></section>
+
+  <section class="points"><h2 style="font-size:18px;margin:22px 0 12px">Pontos do projeto</h2><div class="grid">${cards}</div></section>
+
+  ${projectRef}
+  ${sheet}
+
+  <section class="board-section"><h2>Referências copiadas</h2><ul class="refs-index">${refsIndex}</ul></section>
+  <footer>Gerado pelo Nex-Frame · ${boardEscape(payload.folderName)}</footer>
+</div>
+<script type="application/json" id="board-data">${data}</script>
+<script>
+(function(){
+  var original = JSON.parse(document.getElementById('board-data').textContent);
+  function edits(){
+    return Array.prototype.slice.call(document.querySelectorAll('[data-edit]')).map(function(el){
+      return { id: el.getAttribute('data-edit'), label: el.getAttribute('data-label') || '', value: (el.innerText || '').trim() };
+    });
+  }
+  function download(name, text, type){
+    var blob = new Blob([text], { type: type });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  }
+  function saveEdits(){
+    var data = Object.assign({}, original, { edits: edits(), editedAt: new Date().toISOString() });
+    download('EDICOES-QUADRO.json', JSON.stringify(data, null, 2), 'application/json');
+  }
+  function saveBoard(){
+    var data = Object.assign({}, original, { edits: edits(), editedAt: new Date().toISOString() });
+    document.getElementById('board-data').textContent = JSON.stringify(data);
+    var html = '<!doctype html>\\n' + document.documentElement.outerHTML;
+    download('QUADRO-editado.html', html, 'text/html');
+  }
+  ['save-board','save-board-2'].forEach(function(id){ var el = document.getElementById(id); if (el) el.addEventListener('click', saveBoard); });
+  ['save-edits','save-edits-2'].forEach(function(id){ var el = document.getElementById(id); if (el) el.addEventListener('click', saveEdits); });
+  ['print-board','print-board-2'].forEach(function(id){ var el = document.getElementById(id); if (el) el.addEventListener('click', function(){ window.print(); }); });
+})();
+</script>
+</body>
+</html>`;
   }
 
   const CRC_TABLE = (() => {
@@ -2688,6 +2938,7 @@
       state.lastExport = { name, file, dir, dataUrl, blobUrl, prompt, points, meta };
       state.lastPackageDir = null;
       els.openPackageFolderBtn.hidden = true;
+      els.openBoardBtn.hidden = true;
       showExportModal();
       toast(file ? 'Imagem salva na pasta exports.' : 'Imagem pronta: baixe o PNG.', { icon: 'i-image' });
     } catch (error) {
@@ -2765,6 +3016,7 @@
       els.downloadFallback.setAttribute('download', data.name);
     }
     els.openFolderBtn.hidden = !hasFile || !isLocalHost();
+    els.openBoardBtn.hidden = !state.lastPackageDir || !isLocalHost();
     els.openPackageFolderBtn.hidden = !state.lastPackageDir || !isLocalHost();
     els.copyPathBtn.disabled = !hasFile;
     els.copyPromptBtn.disabled = !data.prompt;
@@ -2812,6 +3064,12 @@
     }
   }
 
+  function openBoard() {
+    if (!state.lastPackageDir) return;
+    const file = `${state.lastPackageDir}\\QUADRO.html`;
+    window.open(`/api/board?path=${encodeURIComponent(file)}`, '_blank', 'noopener');
+  }
+
   async function downloadFullPackage() {
     if (!state.feedbacks.length) {
       toast('Salve pelo menos um feedback antes de baixar o pacote.', { kind: 'warn' });
@@ -2847,10 +3105,12 @@
       if (dir) {
         state.lastPackageDir = dir;
         els.openPackageFolderBtn.hidden = !isLocalHost();
+        els.openBoardBtn.hidden = !isLocalHost();
         triggerDownload(downloadUrl(dir), `${data.folderName}.zip`);
       } else {
         state.lastPackageDir = null;
         els.openPackageFolderBtn.hidden = true;
+        els.openBoardBtn.hidden = true;
         const url = URL.createObjectURL(makeZip(data.entries));
         triggerDownload(url, `${data.folderName}.zip`);
         setTimeout(() => URL.revokeObjectURL(url), 6000);
@@ -3703,6 +3963,7 @@
       if (event.target === els.exportModal) els.exportModal.hidden = true;
     });
     els.openFolderBtn.addEventListener('click', openExportFolder);
+    els.openBoardBtn.addEventListener('click', openBoard);
     els.openPackageFolderBtn.addEventListener('click', openPackageFolder);
     els.downloadPackageBtn.addEventListener('click', downloadFullPackage);
     els.copyPromptBtn.addEventListener('click', async () => {

@@ -126,6 +126,8 @@ Ao clicar em **Exportar para IA → Baixar pacote completo**, o app reúne tudo 
 exports/<projeto>-briefing-<data>/
 ├── BRIEFING.md                 ← visão geral, caminhos e como a IA deve usar
 ├── PROMPT-PARA-IA.md           ← prompt principal
+├── QUADRO.html                 ← quadro visual editável (abre no navegador)
+├── QUADRO.md / quadro.json     ← o mesmo quadro em texto e em dados
 ├── feedback.json               ← pontos, referências e caminhos
 ├── feedback.md                 ← pontos em texto
 ├── FOLHA-FEEDBACK.png          ← folha única com o prompt impresso
@@ -135,6 +137,17 @@ exports/<projeto>-briefing-<data>/
     ├── imagens/                ← cópias das imagens, com o nome original
     └── videos/                 ← clipes A–B e vídeo de referência do projeto
 ```
+
+### Quadro editável
+
+`QUADRO.html` é um quadro visual do projeto que abre no navegador, **sem Figma ou Word**. Ele mostra todos os pontos, frames, comentários, imagens, vídeos A–B, vídeo de referência do projeto, prompt e folha.
+
+- Os textos (título, resumo, comentários, observações dos vídeos e prompt) são **editáveis** na própria página.
+- **Baixar quadro editado** salva um HTML com as alterações.
+- **Baixar edições (JSON)** salva as alterações em `EDICOES-QUADRO.json`.
+- **Imprimir / PDF** gera uma versão para revisão.
+- `QUADRO.md` e `quadro.json` dão à IA a mesma informação em texto e dados.
+- No app, o botão **Abrir quadro editável** abre o HTML direto no navegador.
 
 Cada referência é copiada com o **nome original** (as imagens são convertidas para PNG; os vídeos A–B viram MP4; o vídeo de referência do projeto mantém a extensão). O botão **Abrir pasta do projeto** abre a pasta no Explorador.
 

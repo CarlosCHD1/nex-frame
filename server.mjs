@@ -828,6 +828,26 @@ async function handle(req, res) {
     await handleDownload(req, res, url);
     return;
   }
+  if (pathname === '/api/board' && (req.method === 'GET' || req.method === 'HEAD')) {
+    const raw = url.searchParams.get('path');
+    if (!raw) {
+      sendJson(res, 400, { ok: false, error: 'Caminho do quadro nao informado' });
+      return;
+    }
+    const target = path.resolve(raw);
+    if (!target.startsWith(EXPORTS_DIR + path.sep) || path.extname(target).toLowerCase() !== '.html') {
+      sendJson(res, 403, { ok: false, error: 'Quadro fora da pasta de exports' });
+      return;
+    }
+    const data = await readFile(target);
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Length': data.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+    return;
+  }
   if (pathname === '/api/file' && (req.method === 'GET' || req.method === 'HEAD')) {
     await handleFile(req, res, url);
     return;
