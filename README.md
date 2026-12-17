@@ -1,6 +1,8 @@
 # Nex-Frame
 
-Aplicação local para revisar vídeos gerados por IA: você pausa no ponto que te incomoda, captura o frame, desenha em cima, escreve (ou dita) o que mudar, sobe uma imagem de referência e salva. No fim, exporta **uma única imagem PNG** com frame, anotações, texto, referência, timecode e o prompt dentro — para o Opus, o Gemini ou qualquer modelo de vídeo entender sem confusão de arquivos.
+Aplicação local para revisar vídeos gerados por IA: você pausa no ponto que te incomoda **ou marca um trecho A–B** (por exemplo, do segundo 7 ao 11), captura o frame, desenha em cima, escreve (ou dita) o que mudar, sobe referências — imagens, vídeo e **áudio de background** — e salva. No fim, exporta **uma única imagem PNG** com frame, anotações, texto, referências, timecode/trecho e o prompt dentro — para o Opus, o Gemini ou qualquer modelo de vídeo entender sem confusão de arquivos.
+
+A mesma instalação tem o **Curador**: um quadro visual interativo que representa uma **pasta real** do computador. Você cura imagens, vídeos, músicas e documentos em nós ligados por fios, descreve o papel de cada um para a IA e exporta um prompt que manda o agente abrir a pasta e executar — com os arquivos, o mapa, o contexto e as instruções já lá dentro. Veja [Curador](#curador--o-quadro-que-é-uma-pasta).
 
 O vídeo não sai do seu computador. O Nex-Frame roda no navegador, com um servidor local mínimo, e também abre no celular e no tablet pela mesma rede Wi-Fi.
 
@@ -12,31 +14,18 @@ O logotipo é o mesmo do Nexflow.
 
 ## Instalar no PC
 
-### Instalador (recomendado)
+### Instalador (recomendado, Windows)
 
-1. Baixe `Nex-Frame-Setup.zip` na página de **Releases** deste repositório (ou use a pasta `dist\Nex-Frame-Setup`).
+1. Baixe `Nex-Frame-Setup.zip` na página de **Releases** deste repositório.
 2. Extraia e execute `Setup.exe`.
 3. Ele instala para o seu usuário, cria o atalho **Nex-Frame**, importa as exportações antigas e pode ser desinstalado pelo Windows.
 4. O app abre em `http://127.0.0.1:4317`.
 
-A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o atalho **Nex-Frame**; o atalho usa o **Node.js** (assinado) e o `start.mjs`, sem depender do `Nex-Frame.exe` antigo.
+A janela do instalador tem a opção de abrir o app ao concluir. Depois, use o atalho **Nex-Frame**: o servidor sobe em segundo plano e abre o navegador. Para encerrar, use **Parar Nex-Frame** no menu Iniciar (ou `stop.mjs`). O pacote leva uma cópia do Node.js; se o computador já tiver o Node em `C:\Program Files\nodejs`, ele é usado.
 
-### Se o Windows Defender barrar
+### Se o Windows avisar que o aplicativo não é reconhecido
 
-O launcher antigo (`Nex-Frame.exe`) foi **removido do pacote e da pasta do app**; o Windows não tem mais esse executável para barrar. O atalho **Nex-Frame** usa `node.exe` + `start.mjs` (Node assinado):
-
-- o servidor sobe em segundo plano e abre o navegador;
-- para encerrar, use **Parar Nex-Frame** no menu Iniciar (ou `stop.mjs`).
-
-O `Setup.exe` e o `Desinstalar.exe` são assinados com o certificado local **Nexbrand**, confiado neste PC (Root/Trusted Publisher do usuário). A assinatura é **self-signed**: neste PC é válida, mas em outro PC o SmartScreen pode avisar. Para distribuir sem aviso, é necessário um certificado de **CA de assinatura de código** (OV/EV) ou Azure Trusted Signing.
-
-O certificado local e a senha do PFX ficam em `Nex-Frame-App\_certificado`.
-
----
-
-### Portátil
-
-Extraia o mesmo pacote e rode `node start.mjs` na pasta extraída (ou `payload\start.mjs` com o Node). O `Nex-Frame.exe` portátil também existe, mas é o executável sem assinatura; prefira o atalho/Node para não ser barrado. A instalação atual desta máquina está em `Nex-Frame-App`.
+O instalador é assinado com um certificado próprio (self-signed). Em outro computador o Windows SmartScreen pode avisar que o editor é desconhecido: clique em **Mais informações → Executar assim mesmo**. Para distribuir sem esse aviso seria necessário um certificado de CA de assinatura de código (OV/EV) ou Azure Trusted Signing.
 
 ### Direto do código
 
@@ -77,18 +66,34 @@ Cada aparelho abre o seu próprio vídeo; o projeto (feedbacks) fica salvo no na
 
 1. **Abrir vídeo** — arraste o arquivo ou clique em *Abrir vídeo*. MP4 (H.264), MOV e WebM funcionam no Chrome/Edge. MKV pode funcionar, depende do codec.
 2. **Assistir e pausar** no segundo que te incomoda.
-3. **Capturar frame** (`C`) — o frame exato vai para o painel da direita.
-4. **Desenhar** o que está errado: caneta, seta, retângulo ou elipse. Escolha a cor na bolinha no canto do frame. `Ctrl+Z` desfaz.
-5. **Escrever** o que mudar. O botão do microfone dita em português (veja abaixo).
-6. **Marcar a intenção** — *Ajustar* (o padrão) ou *Manter* (aquele take que você gostou e a IA deve preservar).
-7. **Subir uma imagem de referência** (opcional) — o resultado que você quer. Arraste, cole (`Ctrl+V`) ou escolha o arquivo. Até 6 por ponto.
-8. **Salvar feedback** (`S` ou `Ctrl+Enter`). O vídeo volta a tocar sozinho.
-9. Repita no próximo ponto. Cada feedback vira um cartão embaixo, na ordem do vídeo, e um marcador na barra de progresso.
-10. **Exportar para IA** — monta uma única imagem e mostra a prévia, com **Baixar PNG** e **Copiar prompt**.
+3. **Escolher o modo** — *Frame* (um instante) ou *Trecho A–B* (um intervalo do vídeo).
+4. **Capturar** (`C`) — no modo frame, o instante atual; no modo trecho, o **primeiro clique marca o A** e o **segundo fecha o B** (o app também guarda os quadros do início, meio e fim).
+5. **Desenhar** o que está errado: caneta, seta, retângulo ou elipse. Escolha a cor na bolinha no canto do frame. `Ctrl+Z` desfaz.
+6. **Escrever** o que mudar. O botão do microfone dita em português (veja abaixo).
+7. **Marcar a intenção** — *Ajustar* (o padrão) ou *Manter* (aquele take que você gostou e a IA deve preservar).
+8. **Subir referências** (opcional) — imagens do resultado desejado (até 6), um trecho de vídeo A–B e **áudios de background** (até 4 por ponto). Arraste, cole (`Ctrl+V`, imagens) ou escolha os arquivos.
+9. **Salvar feedback** (`S` ou `Ctrl+Enter`). O vídeo volta a tocar sozinho.
+10. Repita no próximo ponto. Cada feedback vira um cartão embaixo, na ordem do vídeo, e um marcador na barra de progresso.
+11. **Exportar para IA** — monta uma única imagem e mostra a prévia, com **Baixar PNG** e **Copiar prompt**.
 
 ![Editor de frame com desenho, texto e referência](preview-editor.png)
 
 Clicar em um cartão abre o frame ampliado. Os botões do cartão levam ao tempo exato, editam ou excluem o ponto.
+
+### Trecho A–B (alterar um intervalo)
+
+O modo **Trecho A–B** serve quando a correção não é um frame só, mas tudo o que acontece entre dois instantes (ex.: “do segundo 7 ao 11, troque o movimento de câmera e a trilha”). O fluxo é de **dois cliques**, como marcar o começo e o fim de um trecho:
+
+1. No player, clique em **Trecho A–B**. A barra de A/B aparece vazia.
+2. Clique em **Marcar início A** no ponto onde o trecho começa. O app marca o A e **continua tocando o vídeo**.
+3. Deixe rodar até o fim do trecho e clique em **Fechar trecho em B**. O app marca o B, pausa e captura o trecho inteiro.
+4. O app captura o frame atual e mais três quadros — início, meio e fim — para a IA entender o movimento.
+5. Escreva ou dite o que mudar. O feedback vale para o intervalo inteiro; o frame anotado continua sendo um retrato do ponto.
+6. Salve. O cartão mostra **TRECHO 00:07–00:11**, uma faixa laranja no tempo e a tira com os três quadros. O botão de play toca só o trecho.
+
+Se você já sabe os tempos, digite **A** e **B** nos campos e clique em **Capturar trecho A–B** — nesse caso é um clique só. **Usar atual** marca o tempo do player em A ou B, e **Limpar seleção** recomeça. Se o vídeo chegar ao fim com o A marcado, o B fecha sozinho no fim.
+
+Tudo o que já existia continua igual: desenho, intenção, referências, vídeo A–B, trilha, atalhos e exportação. Um ponto por frame e um ponto por trecho convivem no mesmo projeto.
 
 ---
 
@@ -98,7 +103,7 @@ Clicar em um cartão abre o frame ampliado. Os botões do cartão levam ao tempo
 
 1. Abra o vídeo, marque os pontos e, se quiser, adicione a trilha.
 2. Clique em **IA** → **Publicar para IA**.
-3. O Nex-Frame grava um **Brief** único em `bridge/<projeto>/brief.json`: vídeo (com SHA-256), timecodes, observações, frames anotados, referências, trilha e prompt.
+3. O Nex-Frame grava um **Brief** único em `bridge/<projeto>/brief.json`: vídeo (com SHA-256), timecodes **ou trechos A–B**, observações, frames anotados, quadros dos trechos, referências (imagens, vídeos e áudios de background), trilha e prompt.
 4. O SHA-256 identifica o vídeo exato. A IA nunca precisa adivinhar qual arquivo é.
 
 O Brief é a folha da IA; o PNG continua sendo a folha para humano.
@@ -114,9 +119,21 @@ No painel do feedback, além da imagem de referência, existe **Vídeo de refer�
 5. Clique em **Gerar trecho**. O servidor corta o trecho com ffmpeg e devolve **somente o clipe**; o vídeo original não fica armazenado.
 6. Salve o feedback. O clipe entra no Brief, no MCP, no pacote exportado e no prompt.
 
-O app guarda só o trecho (poucos segundos), não o vídeo inteiro. Cada ponto pode ter **uma imagem de referência** (até 6) e **um trecho de vídeo**.
+O app guarda só o trecho (poucos segundos), não o vídeo inteiro. Cada ponto pode ter **imagens de referência** (até 6), **um trecho de vídeo** e **áudios de background** (até 4).
 
 O MCP expõe `nexframe_get_reference_video` com `path`, `url`, `sha256`, `start`, `end`, `duration` e `note`. A IA deve copiar **os efeitos** (movimento de câmera, corte, transição, ritmo, cor, textura), nunca o conteúdo do vídeo de referência. O pacote exportado inclui o clipe em `referencias/videos/` e o prompt com o trecho.
+
+### Áudio de referência (background)
+
+Além das imagens e do vídeo A–B, cada ponto (frame **ou** trecho) aceita **áudio de referência**:
+
+1. No painel do feedback, encontre **Áudio de referência · background**.
+2. Clique em **Enviar** (ou arraste um MP3, WAV, M4A, OGG; até 4 por ponto e 30 MB por arquivo).
+3. O cartão mostra nome, duração e um player. Escreva uma observação quando precisar (ex.: “só a batida, volume baixo, entra no corte”).
+4. **Usar no trecho** / **Usar como trilha** coloca o áudio como trilha do ponto: no trecho A–B ele cobre o intervalo inteiro; no frame, começa no ponto. A trilha toca no player, entra no Brief e no render.
+5. A referência em si (mesmo sem usar como trilha) vai para o pacote em `referencias/audios/` e para o Brief, para a IA usar como referência de clima/energia.
+
+O app guarda o áudio no projeto do navegador e o copia no pacote ao publicar/exportar. Nada sai do computador.
 
 ### Pacote final do projeto
 
@@ -132,9 +149,11 @@ exports/<projeto>-briefing-<data>/
 ├── feedback.md                 ← pontos em texto
 ├── FOLHA-FEEDBACK.png          ← folha única com o prompt impresso
 ├── frames/                     ← frame anotado de cada ponto
+│   └── trechos/                ← quadros A, M e B de cada trecho
 └── referencias/
     ├── INDICE.md / INDICE.json ← índice de todas as referências
     ├── imagens/                ← cópias das imagens, com o nome original
+    ├── audios/                 ← áudios de referência/background
     └── videos/                 ← clipes A–B e vídeo de referência do projeto
 ```
 
@@ -164,8 +183,10 @@ O Nex-Frame copia a configuração pronta, com o caminho do Node e do `mcp-serve
 Ferramentas expostas:
 
 - `nexframe_list_projects` — lista os projetos publicados.
-- `nexframe_get_brief` — lê o Brief completo; cada ponto tem `frame`, `framePath`, `frameSha256` e `frameUrl`.
+- `nexframe_get_brief` — lê o Brief completo; cada ponto tem `kind` (`frame`/`range`), `start`/`end` quando é trecho, `frame`, `framePath`, `frameSha256` e `frameUrl`.
 - `nexframe_get_frame` — devolve a imagem anotada de um ponto **junto com o caminho e o SHA-256 do frame**.
+- `nexframe_get_range_frames` — devolve os quadros A, M e B de um ponto de trecho, com caminho, URL e SHA-256.
+- `nexframe_get_audio_reference` — devolve os áudios de background do ponto: nome, caminho, URL, SHA-256, duração e observação.
 - `nexframe_get_video` — caminho, URL e SHA-256 do vídeo.
 - `nexframe_get_reference_video` — caminho, URL, SHA-256 e trecho A–B do vídeo de referência de um ponto.
 - `nexframe_save_edit_plan` — salva o plano de edição (EDL/JSON) da IA.
@@ -244,13 +265,84 @@ O app não gera imagem de graça: ou usa a sua chave OpenAI, ou o chat gera no m
 
 ---
 
+## Curador — o quadro que é uma pasta
+
+Use o **Curador** para dirigir uma edição, uma composição de vídeo, um criativo, um site ou um projeto livre. O quadro representa uma pasta local. A IA que executa o pedido precisa conseguir ler essa pasta.
+
+### Da ideia à entrega
+
+1. Crie um quadro ou abra uma pasta existente. Pelo ícone de pasta no topo, defina o tipo de projeto, o objetivo, o formato e as regras. Um quadro novo com nome repetido ganha outra pasta.
+2. Arraste os arquivos, use o botão de upload ou abra **+** para puxar arquivos do disco ou importar uma pasta. As mídias são copiadas para o projeto. Cole texto, um endereço HTTP/HTTPS ou uma cor como `#BF7148`. Links externos ficam registrados como links.
+3. Selecione um vídeo. O botão **Referência** alterna para **Bruto**. Use os controles para reproduzir e buscar. **Frame** extrai um PNG do instante visível. **Trecho** marca o início A. Avance e conclua em B para gerar um MP4 separado, com o áudio quando existir. Cada captura gera um cartão ligado à origem.
+4. Dê dois cliques em uma área livre para escrever. Cada cartão tem portas laranja nos quatro lados (direita, esquerda, baixo e cima). Arraste uma porta até outro cartão ou até uma porta específica do destino para criar o fio. Clique na linha para mudar a relação, escolher por qual lado o fio sai e chega, inverter a seta ou detalhar o pedido. Soltar o fio no vazio abre o menu de cartões novos já ligados àquele lado.
+5. Com um alvo selecionado, clique em **Skill** ou **Texto** para adicionar uma instrução ligada a ele. A lista de skills sugere nomes locais. A execução cabe à IA que receber o projeto. Use **+ → Entrega** para especificar o que ela deve produzir.
+6. Use **Caneta** para desenhar e indicar áreas. Os traços iniciados num cartão acompanham o movimento e o redimensionamento. Para marcar instantes diferentes de um vídeo, capture cada frame e desenhe sobre ele. A borracha apaga traços inteiros.
+7. Clique em **Ditar prompt** para gravar e depois em **Parar e transcrever**. O áudio fica no quadro e o texto aparece em um prompt editável. Cada cartão de texto também tem um microfone discreto no cabeçalho: clique para gravar e clique de novo para transcrever e acrescentar o texto direto naquele cartão, inclusive no tema. O botão **Transcrever** também funciona em áudios existentes. Para um vídeo, abra os detalhes. Revise a transcrição antes de exportar.
+8. Selecione **Exportar** e confira o plano. **Copiar pedido para a IA** inclui o caminho e o pedido de execução. Há também opções para copiar apenas o caminho ou o prompt completo. Exporte de novo depois de alterar o quadro.
+
+### Pedido para um frame ou trecho
+
+Selecione a captura e clique em **Prompt**. Digite a instrução ou clique em **Ditar** e depois em **Parar**. A transcrição é acrescentada ao texto que você já escreveu. Você pode revisá-la no mesmo cartão.
+
+Use **Imagem** e **Vídeo** para anexar referências e **Áudio** para indicar um som que deve entrar no projeto. Também dá para soltar vários arquivos no prompt ou colar uma imagem enquanto escreve. Cada mídia ganha um cartão ligado ao pedido. Remover a ligação desfaz a associação sem apagar o arquivo.
+
+Para pedir duas alterações com referências diferentes, crie dois prompts na mesma captura. Na exportação, cada pedido tem seu próprio bloco no `PROMPT.md`. Em `mapa.json`, cada destino de `plan.targets` traz a origem e o tempo em `scope`, a captura em `captureFile` e os pedidos em `prompts`. Cada pedido separa mídias (`attachments`) de fontes da transcrição (`dictations`). O tempo de um frame capturado dentro de um trecho é convertido para o tempo do vídeo original quando a cadeia de capturas está no quadro.
+
+### Navegação e edição
+
+| Ação | Como fazer |
+|---|---|
+| Mover a vista | Arraste o fundo, use o botão do meio ou segure espaço e arraste. `H` ativa a mão e `V` volta à seleção. |
+| Zoom | Use a roda sobre o ponto de interesse. A porcentagem volta a 100% e `F` enquadra tudo. |
+| Mover e redimensionar | Arraste o cabeçalho ou o conteúdo do cartão. Use os cantos para redimensionar, com `Shift` para manter a proporção. |
+| Seleção em lote | `Shift` com clique ou arrasto no fundo. Organize em linha ou coluna. `Ctrl+A` seleciona os cartões e `Ctrl+G` cria um tema. |
+| Editar | `T` adiciona texto. Dois cliques no texto editam o conteúdo; dois cliques no título renomeiam o cartão. O ponto colorido no cabeçalho abre a paleta de cores do cartão. O microfone do cabeçalho dita direto naquele cartão. O ícone de informações abre papel, tema e instruções para a IA. |
+| Ramificar | Arraste uma porta de qualquer lado do cartão até outro cartão, ou até uma porta do destino, para escolher por onde o fio sai e chega. Solte no vazio para oferecer cartões novos já ligados àquele lado. |
+| Caneta e voz | `P` desenha, `E` apaga, `M` inicia ou termina um ditado. `Esc` volta à seleção. |
+| Captura | `C` captura um frame. `A` inicia e `B` conclui o trecho. Com o vídeo selecionado, as setas ajustam cerca de 1/30 s e `Shift` com seta ajusta 1 s. |
+| Salvar e corrigir | O salvamento é automático. `Ctrl+S` força a gravação, `Ctrl+Z` desfaz e `Ctrl+Shift+Z` refaz. O histórico é da sessão. |
+| Duplicar e remover | `Ctrl+D` duplica um cartão. `Delete` retira a seleção do mapa e mantém os arquivos na pasta. A exclusão definitiva fica nos detalhes e exige confirmação. |
+
+### O que a IA recebe
+
+A pasta padrão é `Documents\Nex-Curador\Quadros\<nome>`. Abrir uma pasta existente preserva a posição dos arquivos que já estavam lá. O painel da pasta lista os arquivos disponíveis e permite acrescentá-los ao quadro.
+
+```text
+<nome>/
+├── PROMPT.md             Pedido, destinos, instruções, tempos e entregas
+├── mapa.json             IDs, arquivos, vínculos e dependências de cada destino
+├── mapa.md               Inventário e mapa legível
+├── CONTEXTO.md           Objetivo
+├── INSTRUCOES.md         Regras do projeto
+├── quadro.json           Estado editável, incluindo câmera e traços
+├── referencias/
+│   ├── videos/  imagens/  audios/  documentos/
+│   └── trechos/          Capturas A–B
+├── curadoria/
+│   ├── quadro.png        Visão geral exportada pelo navegador
+│   ├── desenhos/         Traços vetoriais e contornos em SVG
+│   └── textos/           Ideias, prompts, skills, temas, entregas e mídias
+└── saida/                Destino dos resultados da IA
+```
+
+Os arquivos da curadoria são gerados conforme o conteúdo do quadro. Se `curadoria/` já existir como pasta do usuário, a exportação usa `curadoria-nex-frame/`. Guarde seus próprios materiais fora das pastas de documentos gerados. Ao transferir o projeto para outro local, abra a pasta e exporte de novo para atualizar os caminhos.
+
+### Recursos locais
+
+- O Curador só atende em loopback. Arrasto e reprodução usam fluxo de dados para evitar carregar o vídeo inteiro em memória. A reprodução depende dos codecs do navegador. Para vídeo, prefira MP4 H.264 com áudio AAC.
+- Os trechos usam `ffmpeg` e `ffprobe` do sistema. O ditado precisa de permissão do navegador para o microfone. A transcrição usa o FFmpeg e o Python do ambiente local `%USERPROFILE%\.venvs\whisper\Scripts\python.exe` ou `NEX_WHISPER_PYTHON`, com `faster-whisper` e um modelo já disponível (small, base ou medium). O app não baixa pesos nem envia áudio para serviços externos.
+- O seletor de skills lê os nomes de pastas com `SKILL.md` em `.agents/skills` e `.codex/skills` do usuário. Também aceita nomes digitados. A máquina do agente precisa ter acesso às skills indicadas.
+- As referências e os prompts continuam no computador. **Exportar** prepara a pasta. A edição ou a criação final acontece quando você entrega o pedido a uma IA com acesso aos arquivos.
+
+---
+
 ## Atalhos
 
 | Tecla | Ação |
 | --- | --- |
 | `Espaço` | Play / pause |
 | `←` `→` | Um quadro (com `Shift`, um segundo) |
-| `C` | Capturar frame |
+| `C` | Capturar frame ou marcar A/B (modo trecho: um toque em A, outro em B) |
 | `S` | Salvar feedback |
 | `Ctrl+Enter` | Salvar feedback (funciona digitando) |
 | `M` | Ligar / desligar o ditado |
@@ -287,8 +379,9 @@ exports/meu-video-feedback-20261126-1329.png
 A imagem contém, em uma folha única:
 
 - o nome do vídeo, a duração e a data;
-- cada ponto com **timecode**, **intenção** (Ajustar/Manter), o **frame com as suas marcações** e a **imagem de referência**;
-- o texto que você escreveu ou ditou;
+- cada ponto com **timecode** (ou **trecho A–B**), **intenção** (Ajustar/Manter), o **frame com as suas marcações** e a **imagem de referência**;
+- nos trechos, os quadros de **início, meio e fim** abaixo do frame anotado;
+- o texto que você escreveu ou ditou e as observações dos áudios de referência;
 - um rodapé com as regras para a IA;
 - o **prompt completo impresso no rodapé da própria imagem** e também no metadado `Prompt` do PNG.
 
@@ -319,6 +412,7 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 - **Vídeos**: você escolhe o arquivo; o Nex-Frame usa uma cópia temporária na memória do navegador. Nada é enviado a um servidor externo.
 - **Projeto e feedbacks salvos**: ficam no armazenamento local do navegador (IndexedDB), vinculados ao nome e ao tamanho do vídeo. Ao abrir o mesmo vídeo de novo, o Nex-Frame retoma os feedbacks.
 - **Exportações**: `framefix/exports/`. Os PNGs e, se você pedir, as pastas do pacote completo. Você pode apagar arquivos antigos sem afetar o projeto salvo.
+- **Quadros do Curador**: pastas de verdade em `Documents\Nex-Curador\Quadros\` (ou onde você escolher). O projeto fica no `quadro.json` dentro da pasta; os arquivos, em `referencias/`. Backup = copiar a pasta.
 - **Backup**: copie a pasta `exports` ou os PNGs. O armazenamento do navegador pode ser limpo ao apagar dados do site.
 
 ---
@@ -336,6 +430,8 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 - **ChatGPT/Gemini locais** não conectam no MCP local; use **Claude/Antigravity** ou copie o pedido e suba a imagem. O conector remoto automático é a fase de nuvem.
 - As imagens do storyboard são **pré-visualização**; revise e confirme os direitos antes de usar no vídeo final.
 - A **referência em vídeo** é um trecho curto (até 30 s): o app armazena só o clipe, não o vídeo original. O modelo de vídeo precisa saber copiar os efeitos; o Nex-Frame entrega o caminho, o trecho e a observação.
+- O **trecho A–B** não recorta o vídeo: o app guarda o frame anotado, o intervalo A/B e três quadros do trecho (início, meio, fim). O corte e a substituição são feitos pela IA/editor que recebe o Brief.
+- O **áudio de referência** é gravado no projeto do navegador (IndexedDB) e copiado no pacote. Limite de 4 áudios por ponto e 30 MB por arquivo, para não estourar o espaço local.
 
 ---
 
@@ -349,9 +445,12 @@ framefix/
 ├── stop.mjs              ← para o servidor
 ├── bridge-core.mjs       ← Brief, MCP e render
 ├── storyboard-core.mjs   ← Storyboard, MCP e OpenAI
+├── curador-core.mjs      ← Curador: pasta, quadro.json, importação e prompt
+├── curador-media.mjs     ← Trechos, transcrição e catálogo de skills locais
 ├── mcp-server.mjs        ← MCP stdio (Claude/Antigravity)
 ├── bridge/               ← projetos publicados (fora do git)
 ├── bridge/storyboards/   ← storyboards publicados (fora do git)
+├── Quadros/              ← quadros do Curador (fora do git)
 ├── settings.json         ← chave OpenAI local (fora do git)
 ├── public/
 │   ├── index.html
@@ -359,6 +458,8 @@ framefix/
 │   ├── app.js
 │   ├── storyboard.js
 │   ├── storyboard.css
+│   ├── curador.js        ← canvas, nós, fios e inspetor
+│   ├── curador.css
 │   ├── manifest.webmanifest
 │   ├── logo.png
 │   ├── icon-64.png

@@ -9,6 +9,8 @@
  *   node server.mjs --no-open  (nao abre o navegador)
  *   PORT=5000 node server.mjs  (porta fixa)
  */
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile, stat, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -45,6 +47,26 @@ import {
   testOpenAI,
   storyboardCost,
 } from './storyboard-core.mjs';
+import {
+  curadorInfo,
+  listBoards as listCuradorBoards,
+  createBoard as createCuradorBoard,
+  openBoard as openCuradorBoard,
+  readBoard as readCuradorBoard,
+  saveBoard as saveCuradorBoard,
+  inventory as curadorInventory,
+  importPaths as importCuradorPaths,
+  importUploads as importCuradorUploads,
+  importStream as importCuradorStream,
+  pickFiles as pickCuradorFiles,
+  pickFolder as pickCuradorFolder,
+  resolveBoardFile,
+  deleteBoardFile,
+  exportPrompt as exportCuradorPrompt,
+  assertBoardDir,
+} from './curador-core.mjs';
+
+import { cutClip, listSkills, transcribe, voiceAvailable } from './curador-media.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -92,6 +114,10 @@ const MIME = {
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
   '.wav': 'audio/wav',
+  '.weba': 'audio/webm',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
+  '.m4v': 'video/mp4',
   '.ogg': 'audio/ogg',
   '.aac': 'audio/aac',
   '.txt': 'text/plain; charset=utf-8',
@@ -658,6 +684,69 @@ async function handleStoryboardAuto(req, res, kind) {
   sendJson(res, 200, { ok: true, ...result });
 }
 
+function requireLocal(req, res) {
+  if (!isLoopback(req)) {
+    sendJson(res, 403, { ok: false, error: 'O Curador só funciona neste computador' });
+    return false;
+  }
+  return true;
+}
+
+async function handleCuradorFile(req, res, url) {
+  const dir = url.searchParams.get('dir');
+  const rel = url.searchParams.get('rel');
+  const { target, info } = await resolveBoardFile(dir, rel);
+  const type = MIME[path.extname(target).toLowerCase()] || 'application/octet-stream';
+  const size = info.size;
+  let start = 0;
+  let end = size - 1;
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match) {
+      if (match[1]) {
+        start = Number(match[1]);
+        if (match[2]) end = Math.min(end, Number(match[2]));
+      } else start = Math.max(0, size - Number(match[2]));
+    }
+    if (!match || start > end || start >= size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  }
+  res.writeHead(range ? 206 : 200, {
+    'Content-Type': type,
+    'Content-Length': end - start + 1,
+    'Accept-Ranges': 'bytes',
+    'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  });
+  if (req.method === 'HEAD' || !size) return res.end();
+  try {
+    await pipeline(createReadStream(target, { start, end }), res);
+  } catch (err) {
+    if (!res.destroyed) throw err;
+  }
+}
+
+
+async function handleCuradorOpenFolder(req, res) {
+  const payload = await readJsonBody(req);
+  const dir = assertBoardDir(payload?.dir);
+  const info = await stat(dir).catch(() => null);
+  if (!info || !info.isDirectory()) {
+    sendJson(res, 404, { ok: false, error: 'Pasta não encontrada' });
+    return;
+  }
+  revealFolder(dir, (error) => {
+    if (error) sendJson(res, 500, { ok: false, error: error.message, dir });
+    else sendJson(res, 200, { ok: true, dir });
+  });
+}
+
 async function handleSettings(req, res, url) {
   if (url.pathname === '/api/settings/openai/test' && req.method === 'POST') {
     const result = await testOpenAI();
@@ -826,6 +915,126 @@ async function handle(req, res) {
   }
   if (pathname === '/api/download' && (req.method === 'GET' || req.method === 'HEAD')) {
     await handleDownload(req, res, url);
+    return;
+  }
+  if (pathname.startsWith('/api/curador/') && req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
+    sendJson(res, 403, { ok: false, error: 'Abra o Curador neste computador.' });
+    return;
+  }
+  if (pathname === '/api/curador/tools' && req.method === 'GET') {
+    if (!requireLocal(req, res)) return;
+    sendJson(res, 200, { ok: true, skills: await listSkills(), voice: await voiceAvailable() });
+    return;
+  }
+  if (['/api/curador/clip', '/api/curador/transcribe'].includes(pathname) && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = pathname.endsWith('/clip') ? await cutClip(payload) : await transcribe(payload);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+
+  if (pathname === '/api/curador/info' && req.method === 'GET') {
+    if (!requireLocal(req, res)) return;
+    sendJson(res, 200, { ok: true, ...curadorInfo });
+    return;
+  }
+  if (pathname === '/api/curador/boards' && req.method === 'GET') {
+    if (!requireLocal(req, res)) return;
+    sendJson(res, 200, { ok: true, ...(await listCuradorBoards()) });
+    return;
+  }
+  if (pathname === '/api/curador/board' && req.method === 'GET') {
+    if (!requireLocal(req, res)) return;
+    const dir = url.searchParams.get('dir') || '';
+    const board = await readCuradorBoard(dir);
+    sendJson(res, 200, { ok: true, board, inventory: await curadorInventory(dir) });
+    return;
+  }
+  if (pathname === '/api/curador/inventory' && req.method === 'GET') {
+    if (!requireLocal(req, res)) return;
+    const dir = url.searchParams.get('dir') || '';
+    sendJson(res, 200, { ok: true, files: await curadorInventory(dir) });
+    return;
+  }
+  if (pathname === '/api/curador/file' && (req.method === 'GET' || req.method === 'HEAD')) {
+    if (!requireLocal(req, res)) return;
+    await handleCuradorFile(req, res, url);
+    return;
+  }
+  if (pathname === '/api/curador/create' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await createCuradorBoard(payload);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/open' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await openCuradorBoard(payload);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/save' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const board = await saveCuradorBoard(payload?.dir, payload?.board);
+    sendJson(res, 200, { ok: true, board, inventory: await curadorInventory(payload?.dir) });
+    return;
+  }
+  if (pathname === '/api/curador/import-uploads' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await importCuradorUploads(payload?.dir, payload?.files);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/import-paths' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await importCuradorPaths(payload?.dir, payload?.paths);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/upload' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const name = req.headers['x-file-name'] ? decodeURIComponent(String(req.headers['x-file-name'])) : 'arquivo';
+    const origin = req.headers['x-origin'] ? decodeURIComponent(String(req.headers['x-origin'])) : 'arraste';
+    const result = await importCuradorStream(url.searchParams.get('dir'), name, req, origin);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/pick-files' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await pickCuradorFiles(payload?.dir);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/pick-folder' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const result = await pickCuradorFolder();
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/export' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await exportCuradorPrompt(payload?.dir, payload?.board, payload?.preview);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/delete-file' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    const payload = await readJsonBody(req);
+    const result = await deleteBoardFile(payload?.dir, payload?.rel);
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+  if (pathname === '/api/curador/open-folder' && req.method === 'POST') {
+    if (!requireLocal(req, res)) return;
+    await handleCuradorOpenFolder(req, res);
     return;
   }
   if (pathname === '/api/board' && (req.method === 'GET' || req.method === 'HEAD')) {

@@ -11,6 +11,7 @@
   <meta name="theme-color" content="#F6F3ED">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="storyboard.css">
+  <link rel="stylesheet" href="curador.css">
 </head>
 <body>
 
@@ -45,6 +46,17 @@
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.6" width="10" height="18.8" rx="2.6"/><path d="M10.8 5.2h2.4"/><circle cx="12" cy="18.3" r=".9" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2 13.7 9l5.8 1.7-5.8 1.7L12 18.2l-1.7-5.8L4.5 10.7 10.3 9Z"/><path d="M18.4 4.2v3.2M16.8 5.8h3.2"/></symbol>
   <symbol id="i-music" viewBox="0 0 24 24"><path d="M9.4 17.6V6.2L19 4.2v11.4"/><circle cx="6.4" cy="17.9" r="2.6"/><circle cx="16" cy="15.9" r="2.6"/></symbol>
+  <symbol id="i-range" viewBox="0 0 24 24"><path d="M4.4 6.4v11.2M19.6 6.4v11.2"/><path d="M7.4 12h9.2"/><path d="m9.8 9.6-2.4 2.4 2.4 2.4M14.2 9.6l2.4 2.4-2.4 2.4"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8.4v7.2M11 5.6v12.8M15 8.8v6.4M19 10.4v3.2M21.5 11.4v1.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6.5 4.5h8.6L19 8.4v11.1H6.5Z"/><path d="M15.1 4.5v3.9H19"/><path d="M9.5 12h6M9.5 15.5h4.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.4 13.2a4 4 0 0 0 5.6-.1l2.2-2.2a4 4 0 0 0-5.6-5.6l-1.4 1.4"/><path d="M13.6 10.8a4 4 0 0 0-5.6.1L5.8 13a4 4 0 0 0 5.6 5.6l1.4-1.4"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4"/></symbol>
+  <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M4 3l16 9-7 1.4L10 21Z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-13 4l-3-5c-1-2 1-3 2-2l2 2Z"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16m-4 0h8"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 24 24"><path d="m4 17-1-1a2 2 0 0 1 0-3l10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-9 9H7Zm4-9 9 9m-5 3h9"/></symbol>
 </svg>
 
 <header class="topbar">
@@ -57,7 +69,15 @@
   <nav class="view-tabs" aria-label="Seções do Nex-Frame">
     <button class="view-tab is-active" id="frameTab" type="button">Frame</button>
     <button class="view-tab" id="storyboardTab" type="button">Storyboard</button>
+    <button class="view-tab" id="curadorTab" type="button">Curador</button>
   </nav>
+  <div id="czHead" hidden>
+    <select id="czBoardSelect" aria-label="Quadro aberto"></select>
+    <button type="button" id="czNewBtn" title="Novo quadro ou abrir pasta" aria-label="Novo quadro ou abrir pasta" ><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <button type="button" id="czFolder" title="Projeto, arquivos e regras" aria-label="Arquivos, contexto e regras" ><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg></button>
+    <button type="button" id="czSaveBtn" title="Salvar agora (Ctrl+S)"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span id="czStatus" aria-live="polite">Salvo</span></button>
+    <button type="button" id="czExportBtn" title="Exportar para IA" aria-label="Exportar para IA" class="btn btn-primary"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span>Exportar</span></button>
+  </div>
   <div class="topbar-actions">
     <button class="btn btn-quiet" id="bridgeBtn" type="button" title="Conectar IA (Brief e MCP)">
       <svg class="icon"><use href="#i-spark"/></svg><span>IA</span>
@@ -106,6 +126,7 @@
           </button>
           <div class="seek-wrap">
             <div class="audio-bands" id="audioBands"></div>
+            <div class="range-live" id="rangeLive" hidden></div>
             <div class="markers" id="markers"></div>
             <input class="seek" id="seek" type="range" min="0" max="0" step="0.001" value="0" aria-label="Progresso do vídeo">
           </div>
@@ -121,18 +142,48 @@
     </div>
 
     <div class="capture-row">
-      <button class="btn-capture" id="captureBtn" type="button" disabled>
-        <svg class="icon"><use href="#i-camera"/></svg>
-        <span>Capturar frame</span>
-        <kbd>C</kbd>
-      </button>
+      <div class="capture-box">
+        <div class="capture-modes" id="captureModes" role="group" aria-label="Modo de captura">
+          <button class="capture-mode is-active" data-mode="frame" type="button" title="Apontar um frame específico">
+            <svg class="icon"><use href="#i-camera"/></svg> Frame
+          </button>
+          <button class="capture-mode" data-mode="range" type="button" title="Selecionar um trecho A–B do vídeo">
+            <svg class="icon"><use href="#i-range"/></svg> Trecho A–B
+          </button>
+        </div>
+
+        <div class="range-bar" id="rangeBar" hidden>
+          <div class="range-head">
+            <span class="range-step" id="rangeStep">1. Marque o início A</span>
+            <button class="link-btn range-clear" id="rangeClear" type="button" hidden>Limpar seleção</button>
+          </div>
+          <div class="range-fields">
+            <label class="range-field">A <input id="rangeStart" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Início do trecho em segundos"></label>
+            <button class="link-btn" id="rangeMarkA" type="button" title="Usar o tempo atual como início">Usar atual</button>
+            <span class="range-arrow" aria-hidden="true">→</span>
+            <label class="range-field">B <input id="rangeEnd" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Fim do trecho em segundos"></label>
+            <button class="link-btn" id="rangeMarkB" type="button" title="Usar o tempo atual como fim">Usar atual</button>
+            <span class="range-duration" id="rangeDuration">—</span>
+          </div>
+          <div class="range-track" id="rangeTrack" aria-hidden="true">
+            <span class="range-track-fill" id="rangeTrackFill"></span>
+          </div>
+          <p class="range-hint" id="rangeHint">Clique no começo do trecho. O vídeo segue tocando; clique de novo para fechar em B.</p>
+        </div>
+
+        <button class="btn-capture" id="captureBtn" type="button" disabled>
+          <svg class="icon"><use href="#i-camera"/></svg>
+          <span id="captureLabel">Capturar frame</span>
+          <kbd>C</kbd>
+        </button>
+      </div>
     </div>
-    <p class="shortcuts">Espaço play/pause · ← → um quadro · <b>C</b> capturar · <b>S</b> salvar · <b>M</b> ditar</p>
+    <p class="shortcuts">Espaço play/pause · ← → um quadro · <b>C</b> capturar (trecho: A/B) · <b>S</b> salvar · <b>M</b> ditar</p>
   </section>
 
   <aside class="panel feedback-panel" id="feedbackPanel" aria-label="Feedback do frame">
     <div class="panel-head">
-      <h2>Feedback do frame</h2>
+      <h2 id="panelTitle">Feedback do frame</h2>
       <div class="head-right">
         <div class="time-badge" id="frameTimeBadge" title="Timecode do frame">
           <svg class="icon"><use href="#i-clock"/></svg>
@@ -147,10 +198,26 @@
     <div class="panel-empty" id="panelEmpty">
       <span class="pe-illustration"><svg class="icon"><use href="#i-camera"/></svg></span>
       <h3>Nenhum frame ainda</h3>
-      <p>Dê play, pause no ponto que te incomoda e capture o frame. Aqui você desenha, escreve, dita e sobe a referência.</p>
+      <p>Dê play e pause num ponto — ou marque um trecho A–B. Capture, desenhe, escreva, dite e suba as referências (imagem, vídeo e áudio).</p>
     </div>
 
     <div class="panel-body" id="panelBody" hidden>
+      <div class="draft-range" id="draftRange" hidden>
+        <div class="draft-range-head">
+          <span class="draft-range-tag"><svg class="icon"><use href="#i-range"/></svg> Trecho do ajuste</span>
+          <strong id="draftRangeLabel">00:00 → 00:00</strong>
+          <span class="draft-range-duration" id="draftRangeDuration">0,0 s</span>
+        </div>
+        <div class="draft-range-fields">
+          <label class="range-field">A <input id="draftRangeStart" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Início do trecho"></label>
+          <button class="link-btn" id="draftRangeMarkA" type="button">Usar atual</button>
+          <span class="range-arrow" aria-hidden="true">→</span>
+          <label class="range-field">B <input id="draftRangeEnd" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Fim do trecho"></label>
+          <button class="link-btn" id="draftRangeMarkB" type="button">Usar atual</button>
+          <span class="draft-range-note">O feedback vale para o trecho inteiro</span>
+        </div>
+      </div>
+
       <div class="editor">
         <div class="tool-rail" role="toolbar" aria-label="Ferramentas de desenho">
           <button class="tool is-active" data-tool="pen" type="button" title="Caneta (P)" aria-label="Caneta">
@@ -224,6 +291,21 @@
         <input type="file" id="refInput" accept="image/*" multiple hidden>
       </div>
 
+      <div class="ref-zone ref-audio-zone" id="audioRefZone">
+        <div class="ref-head">
+          <span class="ref-icon"><svg class="icon"><use href="#i-wave"/></svg></span>
+          <div class="ref-copy">
+            <strong>Áudio de referência <span>background</span></strong>
+            <span>Trilha, ambiência ou som que deve tocar neste frame/trecho</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="audioRefBtn" type="button">
+            <svg class="icon"><use href="#i-upload"/></svg> Enviar
+          </button>
+        </div>
+        <div class="audio-ref-list" id="audioRefList" hidden></div>
+        <input type="file" id="audioRefInput" accept="audio/*" multiple hidden>
+      </div>
+
       <div class="ref-zone ref-video-zone" id="pointRefVideoZone">
         <div class="ref-head">
           <span class="ref-icon"><svg class="icon"><use href="#i-film"/></svg></span>
@@ -292,7 +374,7 @@
     <span class="pe-illustration"><svg class="icon"><use href="#i-list"/></svg></span>
     <div>
       <h3>Nenhum feedback ainda</h3>
-      <p>Pause o vídeo no ponto que te incomoda, capture o frame e escreva o que mudar. Os pontos aparecem aqui na ordem do vídeo.</p>
+      <p>Pause no ponto que te incomoda ou marque um trecho A–B, capture e escreva o que mudar. Os pontos aparecem aqui na ordem do vídeo.</p>
     </div>
   </div>
 </section>
@@ -400,6 +482,130 @@
   <video id="sbVideo" hidden playsinline preload="metadata"></video>
   <canvas id="sbCanvas" hidden></canvas>
 </section>
+
+<section class="cz" id="curadorView" hidden>
+  <div class="cz-empty" id="czEmpty" hidden>
+    <div>
+      <svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>
+      <h2>Seu quadro de edição</h2>
+      <p>Reúna vídeos, referências e instruções para a IA.</p>
+      <button type="button" class="btn btn-primary" id="czEmptyCreate">Criar quadro</button>
+      <button type="button" class="btn btn-quiet" id="czEmptyOpen">Abrir pasta</button>
+      <div id="czRecent"></div>
+    </div>
+  </div>
+  <div id="czBody" hidden>
+    <div class="cz-canvas" id="czCanvas" tabindex="0" aria-label="Quadro do Curador">
+      <div id="czPlane">
+        <svg id="czWires" class="cz-layer" width="1" height="1">
+          <defs><marker id="czArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#a99c90"/></marker></defs>
+          <g id="czLines"></g>
+        </svg>
+        <div id="czNodes"></div>
+        <div id="czMarquee" hidden></div>
+        <svg id="czInk" class="cz-layer" width="1" height="1" aria-hidden="true"></svg>
+      </div>
+      <div id="czHint" hidden>Arraste arquivos, cole um link ou dê dois cliques para escrever</div>
+      <div id="czDrop" hidden>Solte para adicionar ao quadro</div>
+    </div>
+    <div class="cz-bar" id="czTools" role="toolbar" aria-label="Ferramentas">
+      <button type="button" id="czSelect" title="Selecionar (V)" aria-label="Selecionar · Shift para selecionar vários" ><svg class="icon" aria-hidden="true"><use href="#i-pointer"/></svg></button>
+      <button type="button" id="czHand" title="Mover a tela (H ou espaço)" aria-label="Mover a tela (H ou espaço)" ><svg class="icon" aria-hidden="true"><use href="#i-hand"/></svg></button>
+      <i></i>
+      <button type="button" id="czImportBtn" title="Adicionar vídeo, imagem, áudio ou documento" aria-label="Adicionar vídeo, imagem, áudio ou documento" ><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></button>
+      <button type="button" id="czText" title="Escrever texto (T)" aria-label="Escrever texto (T)" ><svg class="icon" aria-hidden="true"><use href="#i-text"/></svg></button>
+      <button type="button" id="czPen" title="Caneta (P)" aria-label="Caneta (P)" ><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg></button>
+      <button type="button" id="czVoice" title="Ditar prompt (M)" aria-label="Ditar prompt (M)" ><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
+      <button type="button" id="czSkill" title="Adicionar skill" aria-label="Adicionar skill" ><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg></button>
+      <i></i>
+      <button type="button" id="czMore" title="Mais opções" aria-label="Mais opções" ><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="cz-bar" id="czHistory">
+      <button type="button" id="czUndo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer (Ctrl+Z)" ><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button><button type="button" id="czRedo" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer (Ctrl+Shift+Z)" ><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+    </div>
+    <div class="cz-bar" id="czZoom">
+      <button type="button" id="czZoomOut" title="Diminuir zoom" aria-label="Diminuir zoom" ><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button type="button" id="czZoomLabel" title="Voltar a 100%" aria-label="Voltar a 100%" >100%</button>
+      <button type="button" id="czZoomIn" title="Aumentar zoom" aria-label="Aumentar zoom" ><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><i></i><button type="button" id="czFit" title="Enquadrar tudo (F)" aria-label="Enquadrar tudo (F)" ><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+    </div>
+    <div class="cz-bar" id="czActions" hidden></div>
+    <div class="cz-bar" id="czPens" hidden>
+      <div id="czColors"></div>
+      <input id="czWidth" type="range" min="1" max="16" value="4" aria-label="Espessura">
+      <button type="button" id="czErase" title="Apagar traços (E)" aria-label="Apagar traços (E)" ><svg class="icon" aria-hidden="true"><use href="#i-erase"/></svg></button><button type="button" id="czFinishPen" title="Concluir desenho" aria-label="Concluir desenho" ><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></button>
+    </div>
+    <button type="button" id="czRecording" hidden></button>
+    <div class="cz-pop" id="czMenu" hidden></div>
+    <aside class="cz-pop" id="czInspector" aria-label="Detalhes" hidden></aside>
+    <aside class="cz-pop" id="czFolderPanel" aria-label="Pasta do quadro" hidden>
+      <div class="cz-row"><h3>Projeto e arquivos</h3><button type="button" id="czFolderClose" title="Fechar pasta" aria-label="Fechar pasta" ><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p id="czPath"></p>
+      <div class="cz-row">
+        <button type="button" id="czCopyPath" title="Copiar caminho" aria-label="Copiar caminho" ><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copiar caminho</button>
+        <button type="button" id="czRevealSide" title="Abrir no Explorer" aria-label="Abrir no Explorer" ><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Abrir</button>
+      </div>
+      <div id="czBrief">
+        <label>Tipo de projeto<select id="czProjectType"></select></label>
+        <label>Objetivo<textarea id="czContext" rows="3" placeholder="O que a IA deve produzir?"></textarea></label>
+        <label>Formato da entrega<input id="czFormat" maxlength="400" placeholder="Dimensões, duração, plataforma ou arquivos"></label>
+        <details><summary>Regras para a IA</summary><textarea rows="7" aria-label="Regras" id="czRules"></textarea></details>
+      </div>
+      <div class="cz-row"><h3>Arquivos</h3><button type="button" id="czRefresh" title="Atualizar arquivos" aria-label="Atualizar arquivos" ><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>Atualizar</button></div>
+      <div id="czFileList"></div>
+    </aside>
+    <input id="czFileInput" type="file" multiple hidden>
+    <datalist id="czSkillList"></datalist>
+  </div>
+</section>
+
+<div class="modal" id="czNewModal" hidden>
+  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="czNewTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-folder"/></svg></span>
+    <h3 id="czNewTitle">Novo quadro</h3>
+    <p class="modal-sub">Cada quadro guarda os arquivos e as instruções na mesma pasta.</p>
+    <label class="cz-field">Nome do quadro
+      <input id="czNewName" type="text" maxlength="80" placeholder="Nome do projeto">
+    </label>
+    <div class="cz-choices">
+      <label class="cz-choice">
+        <input type="radio" name="czNewWhere" value="default" checked>
+        <span>Criar em <strong id="czNewRoot">Quadros</strong></span>
+      </label>
+      <label class="cz-choice">
+        <input type="radio" name="czNewWhere" value="existing">
+        <span>Abrir uma pasta que já existe</span>
+      </label>
+    </div>
+    <div class="cz-existing" id="czExistingWrap" hidden>
+      <p id="czExistingPath">Nenhuma pasta escolhida</p>
+      <button class="btn btn-quiet btn-sm" id="czChooseFolderBtn" type="button">Escolher pasta…</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="czNewCancel" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="czNewCreate" type="button">Criar quadro</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="czExportModal" hidden>
+  <div class="modal-card modal-card--cz-export" role="dialog" aria-modal="true" aria-labelledby="czExportTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
+    <h3 id="czExportTitle">Pasta pronta para a IA</h3>
+    <div id="czExportSummary"></div>
+    <p class="modal-sub" id="czExportMeta"></p>
+    <p>O pedido inclui o caminho da pasta e orienta a IA a executar o <strong>PROMPT.md</strong>.</p>
+    <details><summary>Conferir o plano de execução</summary>
+      <pre class="cz-prompt" id="czPromptText"></pre>
+      <button class="btn btn-quiet" id="czCopyPrompt" type="button">Copiar prompt completo</button>
+    </details>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="czExportClose" type="button">Fechar</button>
+      <button class="btn btn-quiet" id="czExportFolder" type="button">Abrir pasta</button>
+      <button class="btn btn-outline" id="czCopyPromptPath" type="button">Copiar caminho</button>
+      <button class="btn btn-primary" id="czCopyRequest" type="button">Copiar pedido para a IA</button>
+    </div>
+  </div>
+</div>
 
 <div class="lightbox" id="lightbox" hidden>
   <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Fechar">
@@ -663,5 +869,6 @@
 
 <script src="app.js" defer></script>
 <script src="storyboard.js" defer></script>
+<script src="curador.js" defer></script>
 </body>
 </html>

@@ -1155,11 +1155,17 @@
 
   function setView(view) {
     const story = view === 'storyboard';
+    const curador = view === 'curador';
     document.body.classList.toggle('view-storyboard', story);
+    document.body.classList.toggle('view-curador', curador);
     els.storyboardView.hidden = !story;
-    els.frameTab.classList.toggle('is-active', !story);
+    const curadorView = document.getElementById('curadorView');
+    if (curadorView) curadorView.hidden = !curador;
+    els.frameTab.classList.toggle('is-active', !story && !curador);
     els.storyboardTab.classList.toggle('is-active', story);
-    if (story) {
+    const curadorTab = document.getElementById('curadorTab');
+    if (curadorTab) curadorTab.classList.toggle('is-active', curador);
+    if (story || curador) {
       try {
         const video = document.querySelector('#video');
         if (video) video.pause();
@@ -1167,11 +1173,14 @@
         /* ignore */
       }
     }
+    document.dispatchEvent(new CustomEvent('nexframe:view', { detail: { view } }));
   }
 
   function wire() {
     els.frameTab.addEventListener('click', () => setView('frame'));
     els.storyboardTab.addEventListener('click', () => setView('storyboard'));
+    const curadorTab = document.getElementById('curadorTab');
+    if (curadorTab) curadorTab.addEventListener('click', () => setView('curador'));
 
     els.videoBtn.addEventListener('click', () => els.videoInput.click());
     els.chooseBtn.addEventListener('click', () => els.videoInput.click());

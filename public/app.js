@@ -103,6 +103,26 @@
     muteBtn: $('#muteBtn'),
     fsBtn: $('#fsBtn'),
     captureBtn: $('#captureBtn'),
+    captureLabel: $('#captureLabel'),
+    captureModes: $('#captureModes'),
+    rangeBar: $('#rangeBar'),
+    rangeStart: $('#rangeStart'),
+    rangeEnd: $('#rangeEnd'),
+    rangeMarkA: $('#rangeMarkA'),
+    rangeMarkB: $('#rangeMarkB'),
+    rangeDuration: $('#rangeDuration'),
+    rangeTrackFill: $('#rangeTrackFill'),
+    rangeStep: $('#rangeStep'),
+    rangeClear: $('#rangeClear'),
+    rangeHint: $('#rangeHint'),
+    rangeLive: $('#rangeLive'),
+    draftRange: $('#draftRange'),
+    draftRangeLabel: $('#draftRangeLabel'),
+    draftRangeDuration: $('#draftRangeDuration'),
+    draftRangeStart: $('#draftRangeStart'),
+    draftRangeEnd: $('#draftRangeEnd'),
+    draftRangeMarkA: $('#draftRangeMarkA'),
+    draftRangeMarkB: $('#draftRangeMarkB'),
     openVideoBtn: $('#openVideoBtn'),
     openVideoBtn2: $('#openVideoBtn2'),
     videoInput: $('#videoInput'),
@@ -111,6 +131,7 @@
     feedbackPanel: $('#feedbackPanel'),
     panelEmpty: $('#panelEmpty'),
     panelBody: $('#panelBody'),
+    panelTitle: $('#panelTitle'),
     frameTimeBadge: $('#frameTimeBadge'),
     timeBadgeText: $('#timeBadgeText'),
     discardDraftBtn: $('#discardDraftBtn'),
@@ -131,6 +152,11 @@
     refBtn: $('#refBtn'),
     refInput: $('#refInput'),
     refList: $('#refList'),
+
+    audioRefZone: $('#audioRefZone'),
+    audioRefBtn: $('#audioRefBtn'),
+    audioRefInput: $('#audioRefInput'),
+    audioRefList: $('#audioRefList'),
 
     saveFeedbackBtn: $('#saveFeedbackBtn'),
     saveFeedbackLabel: $('#saveFeedbackLabel'),
@@ -259,6 +285,10 @@
     mic: { recognition: null, listening: false },
     videoFile: null,
     videoHash: '',
+    captureMode: 'frame',
+    rangeDraft: { start: null, end: null },
+    rangeArmed: false,
+    previewEnd: null,
     audioRanges: [],
     audioTrack: null,
     audioDraft: { start: 0, end: 0 },
@@ -463,12 +493,17 @@
       els.videoInput.click();
       return;
     }
-    if (els.video.paused) els.video.play().catch(() => toast('Não consegui dar play neste vídeo.', { kind: 'error' }));
-    else els.video.pause();
+    if (els.video.paused) {
+      if (state.previewEnd != null && (els.video.currentTime || 0) >= state.previewEnd - 0.02) state.previewEnd = null;
+      els.video.play().catch(() => toast('Não consegui dar play neste vídeo.', { kind: 'error' }));
+    } else {
+      els.video.pause();
+    }
   }
 
   function step(delta) {
     if (!state.file) return;
+    state.previewEnd = null;
     els.video.pause();
     const duration = state.duration || 0;
     els.video.currentTime = clamp((els.video.currentTime || 0) + delta, 0, Math.max(0, duration - 0.001));
@@ -503,6 +538,9 @@
     state.videoFile = file;
     state.videoHash = '';
     state.published = null;
+    state.rangeDraft = { start: null, end: null };
+    state.rangeArmed = false;
+    state.previewEnd = null;
     state.audioRanges = [];
     state.audioTrack = null;
     state.audioDraft = { start: 0, end: 0 };
@@ -563,10 +601,19 @@
     state.height = height;
     els.seek.max = String(state.duration);
     els.captureBtn.disabled = false;
+    if (
+      (state.rangeDraft.start != null && state.rangeDraft.start > state.duration) ||
+      (state.rangeDraft.end != null && state.rangeDraft.end > state.duration)
+    ) {
+      resetRangeSelection();
+    }
     layoutPlayer();
     syncSeek();
     renderMarkers();
     renderAudioBands();
+    renderRangeBar();
+    renderRangeFlowUI();
+    updateRangeLive(true);
   }
 
   /* ---------------------------------------------------------
@@ -578,16 +625,43 @@
     const duration = state.duration || 0;
     if (!duration) return;
     const sorted = state.feedbacks.slice().sort((a, b) => a.time - b.time);
+
     sorted.forEach((feedback) => {
+      const range = pointRange(feedback);
+      if (range) {
+        const band = document.createElement('div');
+        band.className = 'marker-band';
+        band.style.left = `${clamp((range.start / duration) * 100, 0, 100)}%`;
+        band.style.width = `${clamp((range.duration / duration) * 100, 0.4, 100)}%`;
+        band.title = `Trecho ${fmt(range.start)} → ${fmt(range.end)}${feedback.text ? ' · ' + feedback.text.slice(0, 70) : ''}`;
+        els.markers.append(band);
+      }
+    });
+
+    if (state.draft && state.draft.kind === 'range') {
+      const range = clampRange(state.draft.start, state.draft.end);
+      const band = document.createElement('div');
+      band.className = 'marker-band is-draft';
+      band.style.left = `${clamp((range.start / duration) * 100, 0, 100)}%`;
+      band.style.width = `${clamp((range.duration / duration) * 100, 0.4, 100)}%`;
+      band.title = `Trecho em edição: ${fmt(range.start)} → ${fmt(range.end)}`;
+      els.markers.append(band);
+    }
+
+    sorted.forEach((feedback) => {
+      const range = pointRange(feedback);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'marker';
-      button.style.left = `${clamp((feedback.time / duration) * 100, 0, 100)}%`;
-      button.title = `${fmt(feedback.time)}${feedback.text ? ' · ' + feedback.text.slice(0, 70) : ''}`;
-      button.setAttribute('aria-label', `Ir para ${fmt(feedback.time)}`);
+      button.style.left = `${clamp(((range ? range.start : feedback.time) / duration) * 100, 0, 100)}%`;
+      button.title = range
+        ? `Trecho ${fmt(range.start)} → ${fmt(range.end)}${feedback.text ? ' · ' + feedback.text.slice(0, 70) : ''}`
+        : `${fmt(feedback.time)}${feedback.text ? ' · ' + feedback.text.slice(0, 70) : ''}`;
+      button.setAttribute('aria-label', range ? `Tocar trecho ${fmt(range.start)} a ${fmt(range.end)}` : `Ir para ${fmt(feedback.time)}`);
       button.addEventListener('click', (event) => {
         event.stopPropagation();
-        els.video.currentTime = clamp(feedback.time, 0, duration);
+        els.video.currentTime = clamp(range ? range.start : feedback.time, 0, duration);
+        state.previewEnd = range ? range.end : null;
         syncSeek();
         els.video.play().catch(() => {});
       });
@@ -596,11 +670,367 @@
   }
 
   /* ---------------------------------------------------------
+     Modo de captura: frame ou trecho A–B
+     --------------------------------------------------------- */
+
+  const AUDIO_REF_SLOTS = 4;
+  const AUDIO_REF_MAX_BYTES = 30 * 1024 * 1024;
+
+  function pointKind(feedback) {
+    return feedback && feedback.kind === 'range' ? 'range' : 'frame';
+  }
+
+  function pointRange(feedback) {
+    if (!feedback || pointKind(feedback) !== 'range') return null;
+    const limit = state.duration || Math.max(Number(feedback.end) || 0, Number(feedback.start) || 0);
+    const start = clamp(Number(feedback.start != null ? feedback.start : feedback.time) || 0, 0, limit || 0);
+    const end = clamp(Number(feedback.end) || start, start, limit || start);
+    if (!(end - start >= 0.05)) return null;
+    return { start, end, duration: end - start };
+  }
+
+  function clampRange(startValue, endValue) {
+    const duration = state.duration || 0;
+    const start = clamp(Number(startValue) || 0, 0, duration || Math.max(0, Number(startValue) || 0));
+    let end = clamp(Number(endValue) || 0, 0, duration || Math.max(0, Number(endValue) || 0));
+    if (end < start + 0.5) end = Math.min(duration || start + 4, start + 4);
+    return { start, end, duration: Math.max(0, end - start) };
+  }
+
+  let rangeLiveTick = 0;
+
+  function readRangeSelection() {
+    const duration = state.duration || 0;
+    const limit = duration || Number.MAX_SAFE_INTEGER;
+    const read = (value) => {
+      if (value == null || value === '') return null;
+      return clamp(Number(value) || 0, 0, limit);
+    };
+    const start = read(state.rangeDraft.start);
+    const end = read(state.rangeDraft.end);
+    return { start, end, duration: start != null && end != null ? Math.max(0, end - start) : 0 };
+  }
+
+  function setRangeSelection(startValue, endValue, options = {}) {
+    state.rangeDraft = { start: startValue, end: endValue };
+    if (options.armed != null) state.rangeArmed = Boolean(options.armed);
+    if (options.updateDraft !== false && state.draft && state.draft.kind === 'range' && startValue != null && endValue != null) {
+      const range = clampRange(startValue, endValue);
+      state.draft.start = range.start;
+      state.draft.end = range.end;
+      state.draft.time = range.start;
+      state.rangeDraft = { start: range.start, end: range.end };
+    }
+    renderRangeBar();
+    renderRangeFlowUI();
+    renderRangeDraft();
+    updateRangeLive(true);
+    return readRangeSelection();
+  }
+
+  function resetRangeSelection() {
+    state.rangeArmed = false;
+    state.rangeDraft = { start: null, end: null };
+    renderRangeBar();
+    renderRangeFlowUI();
+    updateRangeLive(true);
+  }
+
+  function renderRangeBar() {
+    if (!els.rangeStart) return;
+    const duration = state.duration || 0;
+    const selection = readRangeSelection();
+    const current = clamp(els.video.currentTime || 0, 0, duration || 0);
+    if (document.activeElement !== els.rangeStart) {
+      els.rangeStart.max = String(Math.max(0, duration).toFixed(1));
+      els.rangeStart.value = selection.start == null ? '' : selection.start.toFixed(1);
+    }
+    if (document.activeElement !== els.rangeEnd) {
+      els.rangeEnd.max = String(Math.max(0, duration).toFixed(1));
+      els.rangeEnd.value = selection.end == null ? '' : selection.end.toFixed(1);
+      els.rangeEnd.placeholder = state.rangeArmed ? 'B atual' : '—';
+    }
+    let left = 0;
+    let width = 0;
+    if (selection.start != null) {
+      const visualEnd = selection.end != null ? selection.end : state.rangeArmed ? current : selection.start;
+      left = duration ? (selection.start / duration) * 100 : 0;
+      width = duration ? ((visualEnd - selection.start) / duration) * 100 : 0;
+      els.rangeDuration.textContent =
+        selection.end != null
+          ? `${selection.duration.toFixed(1)} s`
+          : state.rangeArmed
+            ? `${fmt(current)} · ${Math.max(0, current - selection.start).toFixed(1)} s`
+            : '—';
+    } else {
+      els.rangeDuration.textContent = '—';
+    }
+    els.rangeTrackFill.style.left = `${clamp(left, 0, 100)}%`;
+    els.rangeTrackFill.style.width = `${clamp(width, 0, 100)}%`;
+    if (els.rangeBar) els.rangeBar.classList.toggle('is-armed', state.rangeArmed);
+    if (els.rangeClear) {
+      els.rangeClear.hidden = Boolean(state.draft) || (selection.start == null && selection.end == null && !state.rangeArmed);
+    }
+  }
+
+  function renderRangeDraft() {
+    if (!els.draftRange) return;
+    const active = Boolean(state.draft && state.draft.kind === 'range');
+    els.draftRange.hidden = !active;
+    if (!active) return;
+    const range = clampRange(state.draft.start, state.draft.end);
+    state.draft.start = range.start;
+    state.draft.end = range.end;
+    state.rangeDraft = { start: range.start, end: range.end };
+    els.draftRangeLabel.textContent = `${fmt(range.start)} → ${fmt(range.end)}`;
+    els.draftRangeDuration.textContent = `${range.duration.toFixed(1)} s`;
+    if (document.activeElement !== els.draftRangeStart) els.draftRangeStart.value = range.start.toFixed(1);
+    if (document.activeElement !== els.draftRangeEnd) els.draftRangeEnd.value = range.end.toFixed(1);
+    els.timeBadgeText.textContent = `${fmt(range.start)} → ${fmt(range.end)}`;
+    els.saveHint.textContent = `O trecho ${fmt(range.start)} → ${fmt(range.end)} (${range.duration.toFixed(1)} s) será salvo inteiro.`;
+  }
+
+  function renderRangeFlowUI() {
+    if (!els.captureLabel) return;
+    const selection = readRangeSelection();
+    const ready = selection.start != null && selection.end != null && selection.duration >= 0.5;
+    const armed = state.captureMode === 'range' && state.rangeArmed && selection.start != null;
+    if (els.captureBtn) els.captureBtn.classList.toggle('is-armed', armed);
+    if (state.captureMode !== 'range') {
+      els.captureLabel.textContent = 'Capturar frame';
+      return;
+    }
+    if (state.draft && state.draft.kind === 'range') {
+      els.captureLabel.textContent = 'Capturar outro trecho';
+      if (els.rangeStep) els.rangeStep.textContent = `Trecho capturado: ${fmt(selection.start)} → ${fmt(selection.end)}`;
+      if (els.rangeHint) els.rangeHint.textContent = 'Revise, escreva e salve no painel. Para trocar, capture outro trecho.';
+      return;
+    }
+    if (armed) {
+      els.captureLabel.textContent = 'Fechar trecho em B';
+      if (els.rangeStep) els.rangeStep.textContent = `2. Assistindo desde ${fmt(selection.start)} — clique para fechar B`;
+      if (els.rangeHint) els.rangeHint.textContent = 'Deixe o vídeo rodar até o fim do trecho e clique de novo. O B é o ponto em que você clicar.';
+    } else if (ready) {
+      els.captureLabel.textContent = 'Capturar trecho A–B';
+      if (els.rangeStep) els.rangeStep.textContent = `Trecho marcado: ${fmt(selection.start)} → ${fmt(selection.end)}`;
+      if (els.rangeHint) els.rangeHint.textContent = 'Clique para capturar este trecho, ou ajuste A e B nos campos acima.';
+    } else {
+      els.captureLabel.textContent = 'Marcar início A';
+      if (els.rangeStep) els.rangeStep.textContent = '1. Marque o início A';
+      if (els.rangeHint) els.rangeHint.textContent = 'Clique no começo do trecho. O vídeo segue tocando; clique de novo para fechar em B.';
+    }
+  }
+
+  function updateRangeLive(force = false) {
+    if (!els.rangeLive) return;
+    const now = performance.now();
+    if (!force && now - rangeLiveTick < 100) return;
+    rangeLiveTick = now;
+    const duration = state.duration || 0;
+    if (!duration || state.captureMode !== 'range' || (state.draft && state.draft.kind === 'range')) {
+      els.rangeLive.hidden = true;
+      return;
+    }
+    const selection = readRangeSelection();
+    if (selection.start == null) {
+      els.rangeLive.hidden = true;
+      return;
+    }
+    const end = selection.end != null ? selection.end : state.rangeArmed ? clamp(els.video.currentTime || 0, 0, duration) : null;
+    if (end == null || end - selection.start < 0.03) {
+      els.rangeLive.hidden = true;
+      return;
+    }
+    els.rangeLive.hidden = false;
+    els.rangeLive.style.left = `${clamp((selection.start / duration) * 100, 0, 100)}%`;
+    els.rangeLive.style.width = `${clamp(((end - selection.start) / duration) * 100, 0.4, 100)}%`;
+  }
+
+  function tickRange() {
+    if (state.captureMode !== 'range') return;
+    const now = performance.now();
+    if (now - rangeLiveTick < 120) return;
+    renderRangeBar();
+    updateRangeLive(true);
+  }
+
+  function setCaptureMode(mode, options = {}) {
+    state.captureMode = mode === 'range' ? 'range' : 'frame';
+    $$('.capture-mode').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.mode === state.captureMode);
+    });
+    if (els.rangeBar) els.rangeBar.hidden = state.captureMode !== 'range';
+    if (els.panelTitle && !state.draft) {
+      els.panelTitle.textContent = state.captureMode === 'range' ? 'Feedback do trecho' : 'Feedback do frame';
+    }
+    if (state.captureMode === 'frame') {
+      state.rangeArmed = false;
+    } else if (!options.keepRange) {
+      state.rangeArmed = false;
+      state.rangeDraft = { start: null, end: null };
+    } else if (state.draft && state.draft.kind === 'range') {
+      state.rangeDraft = { start: state.draft.start, end: state.draft.end };
+      state.rangeArmed = false;
+    }
+    renderRangeBar();
+    renderRangeFlowUI();
+    updateRangeLive(true);
+    renderMarkers();
+  }
+
+  async function chooseCaptureMode(mode) {
+    const next = mode === 'range' ? 'range' : 'frame';
+    if (state.captureMode === next) return;
+    if (state.draft && state.draft.kind !== next) {
+      if (draftHasContent()) {
+        const ok = await confirmDialog({
+          title: next === 'range' ? 'Capturar um trecho' : 'Capturar um frame',
+          message: 'O feedback que você está escrevendo será descartado.',
+          confirm: 'Descartar',
+        });
+        if (!ok) return;
+      }
+      resetDraft();
+    }
+    setCaptureMode(next);
+    if (next === 'range') {
+      toast('Modo trecho: clique em "Marcar início A" no começo e de novo em "Fechar trecho em B" no fim.', {
+        icon: 'i-range',
+        duration: 6000,
+      });
+    }
+  }
+
+  function readRangeInputs() {
+    const duration = state.duration || 0;
+    const start = els.rangeStart.value.trim() === '' ? null : clamp(Number(els.rangeStart.value) || 0, 0, duration || 0);
+    const end = els.rangeEnd.value.trim() === '' ? null : clamp(Number(els.rangeEnd.value) || 0, 0, duration || 0);
+    const armed = start != null && (end == null || end <= start);
+    setRangeSelection(start, end, { armed });
+  }
+
+  function markRangePoint(which) {
+    const duration = state.duration || 0;
+    const time = clamp(els.video.currentTime || 0, 0, duration || 0);
+    const selection = readRangeSelection();
+    state.previewEnd = null;
+    if (which === 'start') {
+      setRangeSelection(time, null, { armed: true });
+      return;
+    }
+    if (selection.start == null) {
+      toast('Marque o início A primeiro.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+    if (time - selection.start < 0.5) {
+      toast('O fim B precisa estar pelo menos 0,5 s depois do início A.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+    setRangeSelection(selection.start, time, { armed: false });
+  }
+
+  function markDraftRangePoint(which) {
+    if (!state.draft || state.draft.kind !== 'range') return;
+    const duration = state.duration || 0;
+    const time = clamp(els.video.currentTime || 0, 0, duration || 0);
+    state.previewEnd = null;
+    if (which === 'start') {
+      state.draft.start = time;
+      if (state.draft.end <= time + 0.5) state.draft.end = Math.min(duration || time + 4, time + 4);
+    } else {
+      if (time <= state.draft.start + 0.5) {
+        toast('O fim B precisa estar pelo menos 0,5 s depois do início A.', { kind: 'warn', icon: 'i-range' });
+        return;
+      }
+      state.draft.end = time;
+    }
+    state.draft.time = state.draft.start;
+    state.rangeDraft = { start: state.draft.start, end: state.draft.end };
+    state.rangeArmed = false;
+    renderRangeBar();
+    renderRangeFlowUI();
+    renderRangeDraft();
+    updateRangeLive(true);
+    renderMarkers();
+  }
+
+  function applyDraftRangeInputs() {
+    if (!state.draft || state.draft.kind !== 'range') return;
+    const duration = state.duration || 0;
+    const start = clamp(Number(els.draftRangeStart.value) || 0, 0, duration || 0);
+    const end = clamp(Number(els.draftRangeEnd.value) || 0, 0, duration || 0);
+    if (end - start < 0.5) {
+      toast('O trecho precisa ter pelo menos 0,5 s. Ajuste A e B.', { kind: 'warn', icon: 'i-range' });
+      renderRangeDraft();
+      return;
+    }
+    state.draft.start = start;
+    state.draft.end = end;
+    state.draft.time = start;
+    state.rangeDraft = { start, end };
+    state.rangeArmed = false;
+    renderRangeBar();
+    renderRangeFlowUI();
+    renderRangeDraft();
+    updateRangeLive(true);
+    renderMarkers();
+  }
+
+  function frameDataUrl(video, maxWidth, type = 'image/png', quality) {
+    const width = video.videoWidth || 0;
+    const height = video.videoHeight || 0;
+    if (!width || !height) return null;
+    const scale = Math.min(1, maxWidth / width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    try {
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL(type, quality);
+    } catch (error) {
+      console.warn(error);
+      return null;
+    }
+  }
+
+  async function seekVideo(time) {
+    const target = clamp(Number(time) || 0, 0, Math.max(0, (state.duration || 0) - 0.04));
+    if (Math.abs((els.video.currentTime || 0) - target) > 0.02) {
+      els.video.currentTime = target;
+      await waitEvent(els.video, 'seeked', 2200);
+    }
+    if (els.video.readyState < 2) await waitEvent(els.video, 'loadeddata', 1600);
+    return target;
+  }
+
+  async function captureRangeStrip(range) {
+    const times = [range.start, range.start + range.duration / 2, range.end - 0.04];
+    const frames = [];
+    for (const time of times) {
+      try {
+        const at = await seekVideo(time);
+        const data = frameDataUrl(els.video, 720, 'image/jpeg', 0.82);
+        if (data) frames.push({ t: Math.round(at * 100) / 100, data });
+      } catch (error) {
+        console.warn('Falha ao capturar frame do trecho:', error);
+      }
+    }
+    return frames;
+  }
+
+  /* ---------------------------------------------------------
      Captura e rascunho
      --------------------------------------------------------- */
 
   function draftHasContent() {
-    return Boolean(state.draft) && (els.noteText.value.trim().length > 0 || state.draft.strokes.length > 0 || state.draft.refs.length > 0 || Boolean(state.draft.referenceVideo));
+    return (
+      Boolean(state.draft) &&
+      (els.noteText.value.trim().length > 0 ||
+        state.draft.strokes.length > 0 ||
+        state.draft.refs.length > 0 ||
+        (state.draft.audioRefs || []).length > 0 ||
+        Boolean(state.draft.referenceVideo))
+    );
   }
 
   function strokeWidth() {
@@ -708,8 +1138,17 @@
   function startDraft(data) {
     stopMic();
     disposePointRefVideo();
+    const kind = data.kind === 'range' ? 'range' : 'frame';
+    const initialRange = kind === 'range' ? clampRange(data.start != null ? data.start : data.time, data.end) : null;
     state.draft = {
       ...data,
+      kind,
+      start: initialRange ? initialRange.start : null,
+      end: initialRange ? initialRange.end : null,
+      time: initialRange ? initialRange.start : Number(data.frameTime != null ? data.frameTime : data.time) || 0,
+      frameTime: Number(data.frameTime != null ? data.frameTime : data.time) || 0,
+      rangeFrames: (data.rangeFrames || []).map((item) => ({ ...item })),
+      audioRefs: (data.audioRefs || []).map((item) => ({ ...item })),
       strokes: (data.strokes || []).map((stroke) => ({
         tool: stroke.tool,
         color: stroke.color,
@@ -721,19 +1160,28 @@
       referenceVideo: data.referenceVideo || null,
       sentiment: data.sentiment === 'keep' ? 'keep' : 'fix',
     };
+    if (initialRange) state.rangeDraft = { start: initialRange.start, end: initialRange.end };
+    setCaptureMode(kind, { keepRange: true });
     els.panelEmpty.hidden = true;
     els.panelBody.hidden = false;
     els.discardDraftBtn.hidden = false;
+    if (els.panelTitle) els.panelTitle.textContent = initialRange ? 'Feedback do trecho' : 'Feedback do frame';
     els.frameTimeBadge.classList.add('is-active');
-    els.timeBadgeText.textContent = fmt(data.time);
+    els.timeBadgeText.textContent = initialRange
+      ? `${fmt(initialRange.start)} → ${fmt(initialRange.end)}`
+      : fmt(state.draft.frameTime);
     els.noteText.value = data.text || '';
     els.saveFeedbackLabel.textContent = data.editingId ? 'Salvar alterações' : 'Salvar feedback';
     els.saveHint.textContent = data.editingId
-      ? `Editando o feedback de ${fmt(data.time)}.`
-      : `O ponto será salvo com o timecode ${fmt(data.time)}.`;
+      ? `Editando o feedback de ${initialRange ? `${fmt(initialRange.start)} → ${fmt(initialRange.end)}` : fmt(state.draft.frameTime)}.`
+      : initialRange
+        ? `O trecho ${fmt(initialRange.start)} → ${fmt(initialRange.end)} (${initialRange.duration.toFixed(1)} s) será salvo inteiro.`
+        : `O ponto será salvo com o timecode ${fmt(state.draft.frameTime)}.`;
     setSentiment(state.draft.sentiment);
     renderRefs();
+    renderAudioRefs();
     renderPointRefVideo();
+    renderRangeDraft();
     loadFrame(data.frame);
     updateToolState();
     autoGrowNote();
@@ -750,6 +1198,9 @@
     els.panelBody.hidden = true;
     els.panelEmpty.hidden = false;
     els.discardDraftBtn.hidden = true;
+    if (els.panelTitle) {
+      els.panelTitle.textContent = state.captureMode === 'range' ? 'Feedback do trecho' : 'Feedback do frame';
+    }
     els.frameTimeBadge.classList.remove('is-active');
     els.timeBadgeText.textContent = 'sem frame';
     els.noteText.value = '';
@@ -759,6 +1210,12 @@
     els.dictationHint.hidden = true;
     els.refList.innerHTML = '';
     els.refList.hidden = true;
+    if (els.audioRefList) {
+      els.audioRefList.innerHTML = '';
+      els.audioRefList.hidden = true;
+    }
+    if (els.audioRefInput) els.audioRefInput.value = '';
+    if (els.draftRange) els.draftRange.hidden = true;
     if (els.pointRefVideoInput) els.pointRefVideoInput.value = '';
     if (els.pointRefVideoNote) els.pointRefVideoNote.value = '';
     if (els.pointRefVideoStatus) setPointRefStatus('');
@@ -767,6 +1224,174 @@
     canvas.height = 0;
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.clearRect(0, 0, 1, 1);
+    state.rangeArmed = false;
+    state.rangeDraft = { start: null, end: null };
+    renderRangeBar();
+    renderRangeFlowUI();
+    updateRangeLive(true);
+    renderMarkers();
+  }
+
+  async function captureRangeAt(startValue, endValue) {
+    const range = clampRange(startValue, endValue);
+    if (range.duration < 0.5) {
+      toast('O trecho precisa ter pelo menos 0,5 s.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+    if (state.draft && draftHasContent()) {
+      const ok = await confirmDialog({
+        title: 'Capturar novo trecho',
+        message: 'O feedback que você está escrevendo será descartado.',
+        confirm: 'Descartar',
+      });
+      if (!ok) return;
+    }
+
+    state.previewEnd = null;
+    els.video.pause();
+    if (els.video.seeking) await waitEvent(els.video, 'seeked', 2200);
+    if (els.video.readyState < 2) await waitEvent(els.video, 'loadeddata', 2500);
+    if (els.video.readyState < 2) {
+      toast('O vídeo ainda está carregando este ponto. Tente de novo em um instante.', { kind: 'warn' });
+      return;
+    }
+
+    const current = els.video.currentTime || 0;
+    const time = current >= range.start - 0.04 && current <= range.end + 0.04 ? clamp(current, range.start, range.end) : range.start;
+    const frameTime = Math.min(time, Math.max(0, (state.duration || time) - 0.04));
+    if (Math.abs(frameTime - current) > 0.02) await seekVideo(frameTime);
+
+    const width = els.video.videoWidth || 0;
+    const height = els.video.videoHeight || 0;
+    if (!width || !height) {
+      toast('Ainda não há frame disponível neste ponto.', { kind: 'warn' });
+      return;
+    }
+
+    const scale = Math.min(1, 1600 / width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext('2d');
+    try {
+      ctx.drawImage(els.video, 0, 0, canvas.width, canvas.height);
+    } catch (error) {
+      console.warn(error);
+      toast('Não consegui capturar o frame.', { kind: 'error' });
+      return;
+    }
+    const frame = canvas.toDataURL('image/png');
+
+    toast('Capturando o início, o meio e o fim do trecho…', { icon: 'i-range', duration: 3200 });
+    const rangeFrames = await captureRangeStrip(range);
+    await seekVideo(frameTime);
+    if (!rangeFrames.length) {
+      toast('O frame principal foi capturado, mas não consegui os quadros do trecho.', { kind: 'warn', icon: 'i-film' });
+    }
+
+    state.rangeArmed = false;
+    state.rangeDraft = { start: range.start, end: range.end };
+    startDraft({
+      kind: 'range',
+      time: range.start,
+      start: range.start,
+      end: range.end,
+      frameTime,
+      frame,
+      rangeFrames,
+      strokes: [],
+      refs: [],
+      audioRefs: [],
+      text: '',
+      sentiment: 'fix',
+      referenceVideo: null,
+      editingId: null,
+      createdAt: null,
+    });
+    setTool('pen');
+    toast(`Trecho ${fmt(range.start)} → ${fmt(range.end)} capturado (${range.duration.toFixed(1)} s).`, {
+      icon: 'i-range',
+      duration: 3200,
+    });
+    if (window.innerWidth < 1180) els.feedbackPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function closeRangeAt(endValue) {
+    const selection = readRangeSelection();
+    const start = selection.start;
+    if (start == null) return;
+    const end = clamp(Number(endValue) || 0, 0, state.duration || Number(endValue) || 0);
+    if (end - start < 0.5) {
+      toast('Ainda é muito curto: deixe passar pelo menos 0,5 s depois do A.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+    state.rangeArmed = false;
+    state.rangeDraft = { start, end };
+    renderRangeBar();
+    renderRangeFlowUI();
+    updateRangeLive(true);
+    await captureRangeAt(start, end);
+  }
+
+  async function handleRangeAction() {
+    if (!state.file) {
+      toast('Abra um vídeo primeiro.', { kind: 'warn', icon: 'i-folder' });
+      return;
+    }
+    if (!state.duration) {
+      toast('Espere o vídeo carregar para marcar o trecho.', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+
+    state.previewEnd = null;
+    const duration = state.duration;
+    const current = clamp(els.video.currentTime || 0, 0, duration);
+    const selection = readRangeSelection();
+
+    if (state.rangeArmed && selection.start != null) {
+      if (current - selection.start < 0.5) {
+        if (current < selection.start) {
+          els.video.currentTime = selection.start;
+          syncSeek();
+          els.video.play().catch(() => {});
+          toast('O vídeo estava antes do A: voltei para o início do trecho. Deixe rodar e clique de novo.', {
+            kind: 'warn',
+            icon: 'i-range',
+          });
+        } else {
+          toast('Ainda é muito curto: deixe passar pelo menos 0,5 s depois do A.', { kind: 'warn', icon: 'i-range' });
+        }
+        return;
+      }
+      await closeRangeAt(current);
+      return;
+    }
+
+    if (selection.start != null && selection.end != null) {
+      if (selection.duration < 0.5) {
+        toast('O trecho precisa ter pelo menos 0,5 s.', { kind: 'warn', icon: 'i-range' });
+        return;
+      }
+      await captureRangeAt(selection.start, selection.end);
+      return;
+    }
+
+    if (current >= duration - 0.08) {
+      toast('O vídeo está no fim. Volte para o ponto onde o trecho começa.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+
+    setRangeSelection(current, null, { armed: true });
+    if (els.video.paused) els.video.play().catch(() => {});
+    toast(`Início A em ${fmt(current)}. Deixe rodar e clique em "Fechar trecho em B".`, {
+      icon: 'i-range',
+      duration: 5600,
+    });
+  }
+
+  function primaryCapture() {
+    if (state.captureMode === 'range') return handleRangeAction();
+    return captureFrame();
   }
 
   async function captureFrame() {
@@ -783,6 +1408,7 @@
       if (!ok) return;
     }
 
+    state.previewEnd = null;
     els.video.pause();
     if (els.video.seeking) await waitEvent(els.video, 'seeked', 2200);
     if (els.video.readyState < 2) await waitEvent(els.video, 'loadeddata', 2500);
@@ -813,10 +1439,16 @@
     }
 
     startDraft({
+      kind: 'frame',
       time,
+      start: null,
+      end: null,
+      frameTime: time,
       frame: canvas.toDataURL('image/png'),
+      rangeFrames: [],
       strokes: [],
       refs: [],
+      audioRefs: [],
       text: '',
       sentiment: 'fix',
       referenceVideo: null,
@@ -957,6 +1589,189 @@
       list.append(wrapper);
     });
     list.hidden = state.draft.refs.length === 0;
+  }
+
+  /* ---------------------------------------------------------
+     Áudio de referência (background) do ponto
+     --------------------------------------------------------- */
+
+  function audioDuration(dataUrl) {
+    return new Promise((resolve) => {
+      const audio = new Audio();
+      let finished = false;
+      const finish = (value) => {
+        if (finished) return;
+        finished = true;
+        audio.removeAttribute('src');
+        try {
+          audio.load();
+        } catch {
+          /* ignore */
+        }
+        resolve(Number.isFinite(value) ? value : 0);
+      };
+      audio.preload = 'metadata';
+      audio.onloadedmetadata = () => finish(audio.duration);
+      audio.onerror = () => finish(0);
+      setTimeout(() => finish(audio.duration), 5000);
+      audio.src = dataUrl;
+    });
+  }
+
+  async function addAudioRefFiles(files) {
+    if (!state.draft) {
+      toast('Capture um frame ou trecho antes de adicionar um áudio de referência.', { kind: 'warn' });
+      return;
+    }
+    const audios = Array.from(files || []).filter((file) => file && (file.type || '').startsWith('audio/'));
+    if (!audios.length) {
+      toast('Escolha um arquivo de áudio (MP3, WAV, M4A, OGG…).', { kind: 'warn', icon: 'i-music' });
+      return;
+    }
+    const slots = Math.max(0, AUDIO_REF_SLOTS - (state.draft.audioRefs || []).length);
+    if (!slots) {
+      toast(`Máximo de ${AUDIO_REF_SLOTS} áudios de referência por ponto.`, { kind: 'warn', icon: 'i-music' });
+      return;
+    }
+    for (const file of audios.slice(0, slots)) {
+      if (file.size > AUDIO_REF_MAX_BYTES) {
+        toast(`${file.name}: use um áudio de até 30 MB.`, { kind: 'warn', icon: 'i-music' });
+        continue;
+      }
+      try {
+        const data = await readFileDataUrl(file);
+        const duration = await audioDuration(data);
+        if (!state.draft) return;
+        state.draft.audioRefs.push({
+          id: uid(),
+          name: file.name || `audio-${state.draft.audioRefs.length + 1}`,
+          type: file.type || 'audio/mpeg',
+          size: file.size || 0,
+          duration: Math.round(duration * 100) / 100,
+          data,
+          note: '',
+        });
+        renderAudioRefs();
+        toast(`Áudio "${file.name}" anexado ao ponto.`, { icon: 'i-music' });
+      } catch (error) {
+        console.warn(error);
+        toast(`Não consegui ler ${file.name || 'o áudio'}.`, { kind: 'warn', icon: 'i-music' });
+      }
+    }
+  }
+
+  function audioRefSpanForDraft(ref) {
+    const duration = state.duration || 0;
+    if (state.draft && state.draft.kind === 'range') {
+      return clampRange(state.draft.start, state.draft.end);
+    }
+    const start = clamp(state.draft ? state.draft.frameTime : els.video.currentTime || 0, 0, duration || 0);
+    const length = Math.min(20, Number(ref && ref.duration) || 10);
+    return { start, end: clamp(start + Math.max(1, length), 0, duration || start + length) };
+  }
+
+  function useAudioRefAsTrack(ref) {
+    if (!ref || !state.draft) return;
+    if (!state.duration) {
+      toast('Espere o vídeo carregar para posicionar o áudio.', { kind: 'warn', icon: 'i-film' });
+      return;
+    }
+    const span = audioRefSpanForDraft(ref);
+    const start = Math.round(span.start * 1000) / 1000;
+    const end = Math.round(Math.max(span.start + 1, span.end) * 1000) / 1000;
+    state.audioRanges.push({
+      id: uid(),
+      name: ref.name,
+      type: ref.type,
+      data: ref.data,
+      start,
+      end,
+      volume: 0.55,
+      fadeIn: 0.3,
+      fadeOut: 0.6,
+    });
+    state.audioRanges.sort((a, b) => a.start - b.start);
+    renderAudioBands();
+    renderAudioRangesList();
+    persist();
+    syncAudio(true);
+    toast(`Áudio de referência colocado como trilha de ${fmt(start)} a ${fmt(end)}.`, { icon: 'i-music' });
+  }
+
+  function renderAudioRefs() {
+    if (!els.audioRefList) return;
+    const refs = (state.draft && state.draft.audioRefs) || [];
+    els.audioRefList.innerHTML = '';
+    refs.forEach((ref) => {
+      const item = document.createElement('div');
+      item.className = 'audio-ref';
+
+      const head = document.createElement('div');
+      head.className = 'audio-ref-head';
+
+      const icon = document.createElement('span');
+      icon.className = 'audio-ref-icon';
+      icon.innerHTML = '<svg class="icon"><use href="#i-wave"/></svg>';
+
+      const name = document.createElement('div');
+      name.className = 'audio-ref-name';
+      const strong = document.createElement('strong');
+      strong.textContent = ref.name;
+      strong.title = ref.name;
+      const meta = document.createElement('span');
+      meta.textContent = [
+        Number(ref.duration) > 0 ? fmt(ref.duration) : 'duração ?',
+        Number(ref.size) > 0 ? formatRefBytes(ref.size) : null,
+        'background',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      name.append(strong, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'audio-ref-actions';
+
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'audio-ref-use';
+      use.textContent = state.draft && state.draft.kind === 'range' ? 'Usar no trecho' : 'Usar como trilha';
+      use.title = 'Colocar este áudio como trilha do ponto (entra no Brief e no render)';
+      use.addEventListener('click', () => useAudioRefAsTrack(ref));
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-act danger';
+      remove.title = 'Remover áudio de referência';
+      remove.setAttribute('aria-label', 'Remover áudio de referência');
+      remove.innerHTML = '<svg class="icon"><use href="#i-trash"/></svg>';
+      remove.addEventListener('click', () => {
+        if (!state.draft) return;
+        state.draft.audioRefs = state.draft.audioRefs.filter((entry) => entry.id !== ref.id);
+        renderAudioRefs();
+      });
+
+      actions.append(use, remove);
+      head.append(icon, name, actions);
+
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'none';
+      audio.src = ref.data;
+
+      const note = document.createElement('input');
+      note.type = 'text';
+      note.className = 'audio-ref-note';
+      note.placeholder = 'Observação (ex.: só a batida, volume baixo, entra no corte)';
+      note.value = ref.note || '';
+      note.addEventListener('input', () => {
+        const target = state.draft && state.draft.audioRefs.find((entry) => entry.id === ref.id);
+        if (target) target.note = note.value;
+      });
+
+      item.append(head, audio, note);
+      els.audioRefList.append(item);
+    });
+    els.audioRefList.hidden = refs.length === 0;
   }
 
   /* ---------------------------------------------------------
@@ -1184,16 +1999,31 @@
   function saveFeedback() {
     if (!state.draft) return;
     const text = els.noteText.value.trim();
-    if (!text && state.draft.strokes.length === 0) {
-      toast('Escreva o que mudar ou desenhe no frame.', { kind: 'warn', icon: 'i-pen' });
+    const range = state.draft.kind === 'range' ? clampRange(state.draft.start, state.draft.end) : null;
+    if (range && range.duration < 0.5) {
+      toast('O trecho precisa ter pelo menos 0,5 s. Ajuste A e B.', { kind: 'warn', icon: 'i-range' });
+      return;
+    }
+    if (!text && state.draft.strokes.length === 0 && !(state.draft.audioRefs || []).length) {
+      toast(
+        range
+          ? 'Escreva o que mudar neste trecho, desenhe no frame ou envie um áudio de referência.'
+          : 'Escreva o que mudar, desenhe no frame ou envie um áudio de referência.',
+        { kind: 'warn', icon: 'i-pen' },
+      );
       els.noteText.focus();
       return;
     }
 
     const now = Date.now();
+    const frameTime = Math.round((Number(state.draft.frameTime != null ? state.draft.frameTime : state.draft.time) || 0) * 1000) / 1000;
     const item = {
       id: state.draft.editingId || uid(),
-      time: Math.round(state.draft.time * 1000) / 1000,
+      kind: range ? 'range' : 'frame',
+      time: range ? Math.round(range.start * 1000) / 1000 : frameTime,
+      start: range ? Math.round(range.start * 1000) / 1000 : null,
+      end: range ? Math.round(range.end * 1000) / 1000 : null,
+      frameTime,
       text,
       sentiment: state.draft.sentiment === 'keep' ? 'keep' : 'fix',
       frame: state.draft.frame,
@@ -1201,6 +2031,8 @@
       strokes: JSON.parse(JSON.stringify(state.draft.strokes)),
       refs: state.draft.refs.slice(),
       refInfo: (state.draft.refInfo || []).slice(),
+      audioRefs: JSON.parse(JSON.stringify(state.draft.audioRefs || [])),
+      rangeFrames: JSON.parse(JSON.stringify(state.draft.rangeFrames || [])),
       referenceVideo: state.draft.referenceVideo ? JSON.parse(JSON.stringify(state.draft.referenceVideo)) : null,
       createdAt: state.draft.createdAt || now,
       updatedAt: now,
@@ -1215,7 +2047,8 @@
     resetDraft();
     renderList();
     persist();
-    toast(wasEditing ? `Feedback de ${fmt(item.time)} atualizado.` : `Feedback de ${fmt(item.time)} salvo.`, { icon: 'i-check' });
+    const label = range ? `Trecho ${fmt(item.start)} → ${fmt(item.end)}` : `Feedback de ${fmt(frameTime)}`;
+    toast(wasEditing ? `${label} atualizado.` : `${label} salvo.`, { icon: 'i-check' });
     els.video.play().catch(() => {});
   }
 
@@ -1228,12 +2061,21 @@
       });
       if (!ok) return;
     }
+    const range = pointRange(feedback);
+    const frameTime = Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0;
     els.video.pause();
-    els.video.currentTime = clamp(feedback.time, 0, state.duration || feedback.time);
+    els.video.currentTime = clamp(frameTime, 0, state.duration || frameTime);
+    state.previewEnd = range ? range.end : null;
     syncSeek();
     startDraft({
-      time: feedback.time,
+      kind: range ? 'range' : 'frame',
+      time: range ? range.start : frameTime,
+      start: range ? range.start : null,
+      end: range ? range.end : null,
+      frameTime,
       frame: feedback.frame,
+      rangeFrames: feedback.rangeFrames || [],
+      audioRefs: feedback.audioRefs || [],
       strokes: feedback.strokes || [],
       refs: feedback.refs || [],
       refInfo: feedback.refInfo || [],
@@ -1248,9 +2090,10 @@
   }
 
   async function deleteFeedback(feedback) {
+    const range = pointRange(feedback);
     const ok = await confirmDialog({
       title: 'Excluir feedback',
-      message: `Excluir o feedback de ${fmt(feedback.time)}?`,
+      message: `Excluir o feedback do ${range ? `trecho ${fmt(range.start)} → ${fmt(range.end)}` : `ponto ${fmt(feedback.time)}`}?`,
       confirm: 'Excluir',
       danger: true,
     });
@@ -1279,8 +2122,11 @@
   }
 
   function jumpTo(feedback) {
+    const range = pointRange(feedback);
     els.video.pause();
-    els.video.currentTime = clamp(feedback.time, 0, state.duration || feedback.time);
+    const start = range ? range.start : Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0;
+    els.video.currentTime = clamp(start, 0, state.duration || start);
+    state.previewEnd = range ? range.end : null;
     syncSeek();
     els.player.scrollIntoView({ behavior: 'smooth', block: 'center' });
     els.video.play().catch(() => {});
@@ -1306,24 +2152,26 @@
     els.clearAllBtn.hidden = items.length === 0;
 
     items.forEach((feedback, index) => {
+      const range = pointRange(feedback);
+      const audioRefs = feedback.audioRefs || [];
       const card = document.createElement('article');
-      card.className = 'fb-card';
+      card.className = 'fb-card' + (range ? ' is-range' : '');
       card.dataset.id = feedback.id;
 
       const thumb = document.createElement('div');
       thumb.className = 'fb-thumb';
       thumb.dataset.act = 'view';
-      thumb.title = 'Ampliar frame';
+      thumb.title = range ? 'Ampliar o frame do trecho' : 'Ampliar frame';
       const image = document.createElement('img');
       image.src = feedback.annotated || feedback.frame;
-      image.alt = `Frame de ${fmt(feedback.time)}`;
+      image.alt = range ? `Frame do trecho ${fmt(range.start)}` : `Frame de ${fmt(feedback.time)}`;
       image.loading = 'lazy';
       const indexBadge = document.createElement('span');
       indexBadge.className = 'fb-index';
       indexBadge.textContent = `#${pad(index + 1)}`;
       const timeBadge = document.createElement('span');
       timeBadge.className = 'fb-time';
-      timeBadge.textContent = fmt(feedback.time);
+      timeBadge.textContent = range ? `${fmt(range.start)}–${fmt(range.end)}` : fmt(feedback.time);
       thumb.append(image, indexBadge, timeBadge);
 
       const main = document.createElement('div');
@@ -1344,10 +2192,17 @@
       sub.textContent = [
         marks ? `${marks} marcação${marks > 1 ? 'ões' : ''}` : 'sem marcações',
         refs ? `${refs} referência${refs > 1 ? 's' : ''}` : null,
+        audioRefs.length ? `${audioRefs.length} áudio${audioRefs.length > 1 ? 's' : ''}` : null,
         videoRef,
       ]
         .filter(Boolean)
         .join(' · ');
+      if (range) {
+        const rangeTag = document.createElement('span');
+        rangeTag.className = 'tag range';
+        rangeTag.textContent = `Trecho · ${range.duration.toFixed(1)} s`;
+        tags.append(rangeTag);
+      }
       tags.append(tag, sub);
 
       const text = document.createElement('p');
@@ -1355,6 +2210,24 @@
       text.textContent = feedback.text || 'Sem descrição — veja as marcações no frame.';
 
       main.append(tags, text);
+
+      if (range && (feedback.rangeFrames || []).length > 1) {
+        const strip = document.createElement('div');
+        strip.className = 'fb-strip';
+        feedback.rangeFrames.forEach((item) => {
+          const figure = document.createElement('figure');
+          const stripImage = document.createElement('img');
+          stripImage.src = item.data;
+          stripImage.alt = `Trecho em ${fmt(item.t)}`;
+          stripImage.loading = 'lazy';
+          stripImage.addEventListener('click', () => openLightbox(item.data, `Trecho ${fmt(range.start)} → ${fmt(range.end)} · frame em ${fmt(item.t)}`));
+          const caption = document.createElement('figcaption');
+          caption.textContent = fmt(item.t);
+          figure.append(stripImage, caption);
+          strip.append(figure);
+        });
+        main.append(strip);
+      }
 
       if (refs) {
         const row = document.createElement('div');
@@ -1376,10 +2249,28 @@
         main.append(row);
       }
 
+      if (audioRefs.length) {
+        const row = document.createElement('div');
+        row.className = 'fb-audios';
+        audioRefs.forEach((ref) => {
+          const chip = document.createElement('span');
+          chip.className = 'fb-audio';
+          chip.title = `${ref.name}${ref.duration ? ` · ${fmt(ref.duration)}` : ''}${ref.note ? ` · ${ref.note}` : ''}`;
+          const icon = document.createElement('svg');
+          icon.setAttribute('class', 'icon');
+          icon.innerHTML = '<use href="#i-wave"/>';
+          const label = document.createElement('span');
+          label.textContent = ref.name;
+          chip.append(icon, label);
+          row.append(chip);
+        });
+        main.append(row);
+      }
+
       const actions = document.createElement('div');
       actions.className = 'fb-actions';
       actions.append(
-        actionButton('jump', 'i-play', `Ir para ${fmt(feedback.time)}`),
+        actionButton('jump', 'i-play', range ? `Tocar o trecho ${fmt(range.start)} → ${fmt(range.end)}` : `Ir para ${fmt(feedback.time)}`),
         actionButton('edit', 'i-pen', 'Editar feedback'),
         actionButton('del', 'i-trash', 'Excluir feedback', true),
       );
@@ -1562,7 +2453,7 @@
     lines.push(`- **Exportado em:** ${fmtDate(payload.exportedAt)}`);
     lines.push(`- **Pontos:** ${payload.summary.total} (${payload.summary.adjust} para ajustar · ${payload.summary.keep} para manter)`);
     lines.push('');
-    lines.push('> Cada ponto indica o instante exato do vídeo. O frame anotado mostra, desenhado à mão, o que está errado; as referências mostram o resultado desejado. As imagens são alvo visual; os vídeos A–B são referência de efeitos, não de conteúdo.');
+    lines.push('> Cada ponto indica o instante exato do vídeo — ou um trecho A–B inteiro. O frame anotado mostra, desenhado à mão, o que está errado; as referências mostram o resultado desejado. As imagens são alvo visual; os vídeos A–B são referência de efeitos, não de conteúdo; os áudios são referência de trilha/background.');
     lines.push('');
     lines.push('---');
 
@@ -1570,6 +2461,12 @@
       lines.push('');
       lines.push(`## ${issue.number}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
       lines.push('');
+      if (issue.kind === 'range') {
+        lines.push(
+          `**Trecho do vídeo:** ${fmt(issue.start)} → ${fmt(issue.end)} (${Number(issue.duration).toFixed(1)} s). O frame anotado é de ${fmt(issue.frameTimeSeconds)} (${Number(issue.frameTimeSeconds).toFixed(1)} s); os quadros de início, meio e fim estão em \`frames/trechos/\`.`,
+        );
+        lines.push('');
+      }
       if (issue.description) {
         lines.push(issue.intent === 'keep' ? '**O que manter:**' : '**O que mudar:**');
         lines.push('');
@@ -1584,6 +2481,14 @@
         lines.push(`**Referência ${index + 1}:** \`${reference}\``);
         lines.push('');
         lines.push(`![Referência ${index + 1}](${reference})`);
+        lines.push('');
+      });
+      (issue.audioRefs || []).forEach((audio, index) => {
+        lines.push(
+          `**Áudio de referência (background) ${index + 1}:** \`${audio.path}\`` +
+            (audio.originalName ? ` (${audio.originalName})` : '') +
+            (audio.note ? ` — ${audio.note}` : ' — usar como referência de trilha/ambiência.'),
+        );
         lines.push('');
       });
       if (issue.referenceVideo) {
@@ -1622,10 +2527,12 @@
     lines.push('- `BRIEFING.md` — visão geral do projeto, pasta e como usar.');
     lines.push('- `QUADRO.html` — quadro editável com todos os frames, comentários e referências.');
     lines.push('- `QUADRO.md` / `quadro.json` — quadro em texto e em dados para a IA.');
-    lines.push('- `feedback.json` — pontos estruturados: timecode, descrição, imagens/vídeos de referência.');
+    lines.push('- `feedback.json` — pontos estruturados: timecode ou trecho A–B, descrição, imagens/vídeos/áudios de referência.');
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push(`- \`frames/\` — ${payload.issues.length} frame(s) do vídeo com as marcações feitas à mão.`);
+    lines.push('- `frames/trechos/` — quadros do início, meio e fim de cada trecho A–B (quando houver).');
     lines.push('- `referencias/imagens/` — imagens de referência do resultado desejado (alvo visual).');
+    lines.push('- `referencias/audios/` — áudios de referência de trilha/background (quando houver).');
     lines.push('- `referencias/videos/` — clipes A–B de referência de efeitos e o vídeo de referência do projeto (quando houver).');
     lines.push('- `referencias/INDICE.md` e `.json` — índice das referências, com nomes originais e trechos.');
     if (payload.sheet) lines.push(`- \`${payload.sheet}\` — folha única com os pontos e o prompt.`);
@@ -1638,19 +2545,37 @@
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
     lines.push('6. Quando houver vídeo de referência (`referencias/videos/..._A..._B....mp4`), copie apenas os efeitos do trecho A–B (movimento de câmera, corte, transição, ritmo, cor, textura); não copie o conteúdo do vídeo de referência.');
     lines.push('7. O vídeo original não está copiado no pacote; use o arquivo do projeto, o SHA-256 e o caminho informados no `BRIEFING.md`.');
+    lines.push('8. Quando o ponto for um **trecho** (`kind: "range"`, com `start` e `end`), altere o intervalo inteiro entre A e B e mantenha a continuidade nas bordas; use os quadros em `frames/trechos/` para entender o movimento do trecho.');
+    lines.push('9. Quando houver **áudio de referência** (`referencias/audios/...`), use-o como referência de trilha/background do ponto — clima, energia e textura — e mantenha a voz/áudio original quando o ponto não pedir troca.');
     lines.push('');
     lines.push('## Pontos de feedback', '');
 
     payload.issues.forEach((issue) => {
       lines.push(`### ${issue.number}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter como está' : 'Ajustar'}`);
       lines.push('');
+      if (issue.kind === 'range') {
+        lines.push(
+          `**Trecho:** ${fmt(issue.start)} → ${fmt(issue.end)} (${Number(issue.duration).toFixed(1)} s). Frame anotado em ${fmt(issue.frameTimeSeconds)} (${Number(issue.frameTimeSeconds).toFixed(1)} s); quadros do trecho em \`frames/trechos/\`.`,
+        );
+        lines.push('');
+      }
       if (issue.description) {
         lines.push(issue.description);
         lines.push('');
       }
       lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      (issue.rangeFrames || []).forEach((frame) => {
+        lines.push(`- Quadro do trecho (${frame.timecode}): \`${frame.path}\``);
+      });
       issue.referenceImages.forEach((reference, index) => {
         lines.push(`- Referência ${index + 1}: \`${reference}\``);
+      });
+      (issue.audioRefs || []).forEach((audio, index) => {
+        lines.push(
+          `- Áudio de referência (background) ${index + 1}: \`${audio.path}\`` +
+            (audio.originalName ? ` (original: ${audio.originalName})` : '') +
+            (audio.note ? ` — ${audio.note}` : ' — usar como referência de trilha/ambiência.'),
+        );
       });
       if (issue.referenceVideo) {
         lines.push(
@@ -1691,6 +2616,30 @@
         'video/ogg': 'ogv',
       }[mime] || fallback
     );
+  }
+
+  function dataUrlFileExtension(dataUrl, fallback = 'bin') {
+    const mime = (String(dataUrl || '').match(/^data:([^;,]+)/) || [])[1] || '';
+    return (
+      {
+        'image/png': 'png',
+        'image/jpeg': 'jpg',
+        'image/webp': 'webp',
+        'audio/mpeg': 'mp3',
+        'audio/mp3': 'mp3',
+        'audio/mp4': 'm4a',
+        'audio/aac': 'aac',
+        'audio/wav': 'wav',
+        'audio/x-wav': 'wav',
+        'audio/ogg': 'ogg',
+        'audio/webm': 'webm',
+        'audio/flac': 'flac',
+      }[mime] || fallback
+    );
+  }
+
+  function referenceKindLabel(type) {
+    return type === 'image' ? 'imagem' : type === 'audio' ? 'áudio' : 'vídeo';
   }
 
   function fileToDataURL(file) {
@@ -1745,19 +2694,22 @@
     lines.push('- `feedback.json` — pontos, referências e caminhos em formato estruturado.');
     lines.push('- `feedback.md` — os mesmos pontos em texto.');
     lines.push('- `frames/` — frame anotado de cada ponto.');
+    lines.push('- `frames/trechos/` — quadros de início, meio e fim de cada trecho A–B.');
     lines.push('- `referencias/imagens/` — cópias das imagens de referência.');
+    lines.push('- `referencias/audios/` — áudios de referência de background (quando houver).');
     lines.push('- `referencias/videos/` — clipes dos trechos A–B e o vídeo de referência do projeto (quando houver).');
     lines.push('- `referencias/INDICE.md` e `.json` — índice de todas as referências.');
     if (payload.sheet) lines.push(`- \`${payload.sheet}\` — folha única com os pontos e o prompt impresso.`);
     lines.push('');
     lines.push('## Como a IA deve usar', '');
     lines.push('1. Leia o `PROMPT-PARA-IA.md` e o `feedback.json` antes de editar.');
-    lines.push('2. Use cada frame de `frames/` e o timecode do ponto para localizar o ajuste.');
+    lines.push('2. Use cada frame de `frames/` e o timecode do ponto para localizar o ajuste. Pontos `kind: "range"` valem para o intervalo `start`–`end` inteiro.');
     lines.push('3. As imagens em `referencias/imagens/` são alvo visual do resultado desejado.');
-    lines.push('4. Os vídeos em `referencias/videos/` são referência de EFEITOS (movimento, corte, transição, ritmo, cor, textura); não copie o conteúdo deles.');
-    lines.push('5. Preserve o restante do vídeo. Entregue o vídeo completo, sem as marcações desenhadas.');
-    lines.push('6. O vídeo original não é copiado nesta pasta; use o arquivo do projeto, o caminho e o SHA-256 acima.');
-    lines.push('7. Abra o `QUADRO.html` no navegador para revisar e editar o quadro; baixe o HTML editado e o JSON no próprio quadro.');
+    lines.push('4. Os áudios em `referencias/audios/` são referência de trilha/background do ponto (clima, energia, textura).');
+    lines.push('5. Os vídeos em `referencias/videos/` são referência de EFEITOS (movimento, corte, transição, ritmo, cor, textura); não copie o conteúdo deles.');
+    lines.push('6. Preserve o restante do vídeo. Entregue o vídeo completo, sem as marcações desenhadas.');
+    lines.push('7. O vídeo original não é copiado nesta pasta; use o arquivo do projeto, o caminho e o SHA-256 acima.');
+    lines.push('8. Abra o `QUADRO.html` no navegador para revisar e editar o quadro; baixe o HTML editado e o JSON no próprio quadro.');
     lines.push('');
     lines.push('## Referências', '');
     if (!payload.references.length && !payload.projectReference) {
@@ -1765,10 +2717,10 @@
     } else {
       payload.references.forEach((ref) => {
         const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
-        let line = `- ${place} — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: \`${ref.path}\``;
+        let line = `- ${place} — ${referenceKindLabel(ref.type)}: \`${ref.path}\``;
         if (ref.originalName) line += ` (original: ${ref.originalName})`;
         if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)}`;
-        if (ref.note) line += ` — copiar: ${ref.note}`;
+        if (ref.note) line += ` — ${ref.type === 'audio' ? ref.note : `copiar: ${ref.note}`}`;
         lines.push(line);
       });
     }
@@ -1776,13 +2728,19 @@
     lines.push('## Pontos', '');
     payload.issues.forEach((issue) => {
       lines.push(`### ${String(issue.number).padStart(2, '0')}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
+      if (issue.kind === 'range') {
+        lines.push(`Trecho: ${fmt(issue.start)} → ${fmt(issue.end)} (${Number(issue.duration).toFixed(1)} s), frame anotado em ${fmt(issue.frameTimeSeconds)} (${Number(issue.frameTimeSeconds).toFixed(1)} s).`);
+      }
       if (issue.description) lines.push(issue.description);
       lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      (issue.rangeFrames || []).forEach((frame) => {
+        lines.push(`- Quadro do trecho (${frame.timecode}): \`${frame.path}\``);
+      });
       issue.referenceItems.forEach((item) => {
-        let line = `- ${item.type === 'image' ? 'Imagem' : 'Vídeo'} de referência: \`${item.path}\``;
+        let line = `- ${item.type === 'image' ? 'Imagem' : item.type === 'audio' ? 'Áudio' : 'Vídeo'} de referência: \`${item.path}\``;
         if (item.originalName) line += ` (original: ${item.originalName})`;
         if (item.type === 'video') line += ` — A ${fmt(item.start)} a B ${fmt(item.end)}`;
-        if (item.note) line += ` — copiar: ${item.note}`;
+        if (item.note) line += ` — ${item.type === 'audio' ? item.note : `copiar: ${item.note}`}`;
         lines.push(line);
       });
       lines.push('');
@@ -1798,10 +2756,11 @@
     }
     payload.references.forEach((ref) => {
       const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
-      let line = `- ${place} — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: \`${ref.path}\``;
+      let line = `- ${place} — ${referenceKindLabel(ref.type)}: \`${ref.path}\``;
       if (ref.originalName) line += ` — original: ${ref.originalName}`;
       if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)} (${Number(ref.duration || 0).toFixed(1)} s)`;
-      if (ref.note) line += ` — copiar: ${ref.note}`;
+      if (ref.type === 'audio' && ref.duration) line += ` — ${Number(ref.duration).toFixed(1)} s`;
+      if (ref.note) line += ` — ${ref.type === 'audio' ? ref.note : `copiar: ${ref.note}`}`;
       lines.push(line);
     });
     return lines.join('\n');
@@ -1830,10 +2789,28 @@
 
     items.forEach((feedback, index) => {
       const number = String(index + 1).padStart(3, '0');
-      const fileTimecode = fmt(feedback.time).replace(/:/g, '-');
-      const timecode = fmt(feedback.time);
+      const range = pointRange(feedback);
+      const frameTime = Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0;
+      const pointTime = range ? range.start : frameTime;
+      const fileTimecode = fmt(range ? range.start : feedback.time).replace(/:/g, '-');
+      const timecode = range ? `${fmt(range.start)} → ${fmt(range.end)}` : fmt(feedback.time);
       const framePath = `frames/${number}_${fileTimecode}.png`;
       entries.push({ name: framePath, bytes: dataUrlToBytes(feedback.annotated || feedback.frame) });
+
+      const rangeFrames = [];
+      (feedback.rangeFrames || []).forEach((item, frameIndex) => {
+        if (!item || !item.data) return;
+        const ext = dataUrlFileExtension(item.data, 'jpg');
+        const label = ['a', 'm', 'b'][frameIndex] || String(frameIndex + 1);
+        const frameFramePath = `frames/trechos/${number}_${fileTimecode}_${label}.${ext}`;
+        entries.push({ name: frameFramePath, bytes: dataUrlToBytes(item.data) });
+        rangeFrames.push({
+          label,
+          timecode: fmt(item.t),
+          timestampSeconds: Math.round((Number(item.t) || 0) * 100) / 100,
+          path: frameFramePath,
+        });
+      });
 
       const referenceImages = [];
       const referenceItems = [];
@@ -1850,6 +2827,27 @@
           originalType: info.type || '',
           size: Number(info.size) || 0,
         };
+        referenceItems.push(item);
+        references.push({ ...item, point: index + 1, timecode });
+      });
+
+      const audioRefs = [];
+      (feedback.audioRefs || []).forEach((ref, audioIndex) => {
+        if (!ref || !ref.data) return;
+        const ext = dataUrlFileExtension(ref.data, 'mp3');
+        const base = packageFileBase(ref.name, `audio-${audioIndex + 1}`);
+        const audioPath = `referencias/audios/${number}_${fileTimecode}_audio${String(audioIndex + 1).padStart(2, '0')}_${base}.${ext}`;
+        entries.push({ name: audioPath, bytes: dataUrlToBytes(ref.data) });
+        const item = {
+          type: 'audio',
+          path: audioPath,
+          originalName: ref.name || '',
+          originalType: ref.type || '',
+          size: Number(ref.size) || 0,
+          duration: Number(ref.duration) || 0,
+          note: String(ref.note || ''),
+        };
+        audioRefs.push(item);
         referenceItems.push(item);
         references.push({ ...item, point: index + 1, timecode });
       });
@@ -1889,14 +2887,21 @@
 
       issues.push({
         number: index + 1,
-        timestampSeconds: Math.round(feedback.time * 100) / 100,
+        kind: range ? 'range' : 'frame',
+        timestampSeconds: Math.round(pointTime * 100) / 100,
         timecode,
+        start: range ? Math.round(range.start * 100) / 100 : null,
+        end: range ? Math.round(range.end * 100) / 100 : null,
+        duration: range ? Math.round(range.duration * 100) / 100 : null,
+        frameTimeSeconds: Math.round(frameTime * 100) / 100,
         intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
         description: feedback.text || '',
         annotatedFrame: framePath,
+        rangeFrames,
         referenceImages,
         referenceItems,
         referenceVideo,
+        audioRefs,
         drawings: summarizeDrawings(feedback.strokes),
       });
     });
@@ -1942,11 +2947,12 @@
       references,
       board: 'QUADRO.html',
       instructions:
-        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode, o frame anotado e, quando houver, imagens de referência. As imagens em referencias/imagens são alvo visual. Os vídeos em referencias/videos são referência de EFEITOS (movimento de câmera, corte, transição, ritmo, cor, textura); nunca copie o conteúdo. Preserve todo o restante do vídeo.',
+        'Aplique somente as mudanças descritas em cada ponto. Cada item traz o timecode, o frame anotado e, quando houver, imagens de referência. Quando o ponto for um TRECHO (kind "range", com start/end), altere o intervalo inteiro e preserve a continuidade nas bordas. As imagens em referencias/imagens são alvo visual. Os áudios em referencias/audios são referência de trilha/background do ponto. Os vídeos em referencias/videos são referência de EFEITOS (movimento de câmera, corte, transição, ritmo, cor, textura); nunca copie o conteúdo. Preserve todo o restante do vídeo.',
       summary: {
         total: issues.length,
         adjust: issues.filter((issue) => issue.intent === 'adjust').length,
         keep: issues.filter((issue) => issue.intent === 'keep').length,
+        ranges: issues.filter((issue) => issue.kind === 'range').length,
       },
       issues,
     };
@@ -1993,14 +2999,21 @@
     payload.issues.forEach((issue) => {
       lines.push(`## ${String(issue.number).padStart(2, '0')}. ${issue.timecode} — ${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}`);
       lines.push('');
+      if (issue.kind === 'range') {
+        lines.push(`**Trecho:** ${fmt(issue.start)} → ${fmt(issue.end)} (${Number(issue.duration).toFixed(1)} s) · frame em ${fmt(issue.frameTimeSeconds)} (${Number(issue.frameTimeSeconds).toFixed(1)} s)`);
+        lines.push('');
+      }
       lines.push(issue.description || '(sem comentário)');
       lines.push('');
       lines.push(`- Frame: \`${issue.annotatedFrame}\``);
+      (issue.rangeFrames || []).forEach((frame) => {
+        lines.push(`- Quadro do trecho (${frame.timecode}): \`${frame.path}\``);
+      });
       issue.referenceItems.forEach((item) => {
-        let line = `- ${item.type === 'image' ? 'Imagem' : 'Vídeo'} de referência: \`${item.path}\``;
+        let line = `- ${item.type === 'image' ? 'Imagem' : item.type === 'audio' ? 'Áudio' : 'Vídeo'} de referência: \`${item.path}\``;
         if (item.originalName) line += ` (original: ${item.originalName})`;
         if (item.type === 'video') line += ` — A ${fmt(item.start)} a B ${fmt(item.end)}`;
-        if (item.note) line += ` — copiar: ${item.note}`;
+        if (item.note) line += ` — ${item.type === 'audio' ? item.note : `copiar: ${item.note}`}`;
         lines.push(line);
       });
       lines.push('');
@@ -2023,17 +3036,29 @@
         const info = (feedback.refInfo || [])[refIndex] || {};
         return `<figure class="ref"><img src="${boardEscape(source)}" alt="${boardEscape(info.name || 'Referência')}"><figcaption>${boardEscape(info.name || `Referência ${refIndex + 1}`)}</figcaption></figure>`;
       }).join('');
+      const strip = issue.kind === 'range' && (feedback.rangeFrames || []).length
+        ? `<div class="strip">${feedback.rangeFrames.map((item) => `<figure><img src="${boardEscape(item.data)}" alt="Trecho em ${fmt(item.t)}"><figcaption>${fmt(item.t)}</figcaption></figure>`).join('')}</div>`
+        : '';
+      const audioBlock = (feedback.audioRefs || []).length
+        ? `<div class="audio-block">${feedback.audioRefs.map((ref, audioIndex) => `<figure class="audio-ref"><figcaption>Áudio de referência ${audioIndex + 1}: ${boardEscape(ref.name)}${ref.note ? ` · ${boardEscape(ref.note)}` : ''}</figcaption><audio controls preload="metadata" src="${boardEscape(ref.data)}"></audio></figure>`).join('')}</div>`
+        : '';
       const video = feedback.referenceVideo;
       const videoBlock = video?.dataUrl
         ? `<div class="point-video"><video controls preload="metadata" src="${boardEscape(video.dataUrl)}"></video><div class="video-meta">A ${fmt(video.start)} a B ${fmt(video.end)} · ${Number(video.duration || 0).toFixed(1)} s${video.originalName ? ` · original: ${boardEscape(video.originalName)}` : ''}</div><div class="note" contenteditable="true" data-edit="ponto-${issue.number}-video-note" data-label="Efeitos a copiar do vídeo do ponto ${issue.number}">${boardEscape(video.note || 'Descreva o efeito a copiar deste trecho.')}</div></div>`
         : '';
       const drawings = describeDrawings(issue.drawings);
+      const rangeLine = issue.kind === 'range'
+        ? `<p class="range-line"><b>TRECHO</b> ${fmt(issue.start)} → ${fmt(issue.end)} · ${Number(issue.duration).toFixed(1)} s · frame em ${fmt(issue.frameTimeSeconds)} (${Number(issue.frameTimeSeconds).toFixed(1)} s)</p>`
+        : '';
       return `<article class="card" id="ponto-${issue.number}">
-        <div class="card-head"><span class="num">${String(issue.number).padStart(2, '0')}</span><span class="time">${boardEscape(issue.timecode)}</span><span class="tag ${issue.intent === 'keep' ? 'keep' : 'adjust'}">${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}</span></div>
+        <div class="card-head"><span class="num">${String(issue.number).padStart(2, '0')}</span><span class="time">${boardEscape(issue.timecode)}</span><span class="head-tags">${issue.kind === 'range' ? '<span class="tag range">Trecho</span>' : ''}<span class="tag ${issue.intent === 'keep' ? 'keep' : 'adjust'}">${issue.intent === 'keep' ? 'Manter' : 'Ajustar'}</span></span></div>
         ${frame ? `<div class="frame"><img src="${boardEscape(frame)}" alt="Frame ${boardEscape(issue.timecode)}"></div>` : ''}
+        ${rangeLine}
+        ${strip}
         <div class="comment" contenteditable="true" data-edit="ponto-${issue.number}-comentario" data-label="Comentário do ponto ${issue.number}">${boardEscape(issue.description || '')}</div>
         ${drawings ? `<p class="marks">Marcações: ${boardEscape(drawings)}</p>` : ''}
         ${refs ? `<div class="refs">${refs}</div>` : ''}
+        ${audioBlock}
         ${videoBlock}
       </article>`;
     }).join('');
@@ -2048,7 +3073,7 @@
     const refsIndex = payload.references.length
       ? payload.references.map((ref) => {
           const place = ref.point ? `Ponto ${String(ref.point).padStart(2, '0')} (${ref.timecode})` : 'Projeto';
-          let line = `<li><b>${place}</b> — ${ref.type === 'image' ? 'imagem' : 'vídeo'}: <code>${boardEscape(ref.path)}</code>`;
+          let line = `<li><b>${place}</b> — ${referenceKindLabel(ref.type)}: <code>${boardEscape(ref.path)}</code>`;
           if (ref.originalName) line += ` <span class="small">(original: ${boardEscape(ref.originalName)})</span>`;
           if (ref.type === 'video' && ref.point) line += ` — A ${fmt(ref.start)} a B ${fmt(ref.end)}`;
           if (ref.note) line += ` — copiar: ${boardEscape(ref.note)}`;
@@ -2097,6 +3122,19 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,
 .tag{margin-left:auto;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em}
 .tag.adjust{background:#FFF1E8;color:#C13E05}
 .tag.keep{background:#EAF6EF;color:var(--green)}
+.tag.range{background:#FFF1E8;color:#C13E05;border:1px solid #FFD9C7}
+.head-tags{margin-left:auto;display:inline-flex;gap:5px}
+.head-tags .tag{margin-left:0}
+.range-line{margin:10px 13px 0;color:#C13E05;font-size:11.5px;font-variant-numeric:tabular-nums}
+.range-line b{letter-spacing:.05em}
+.strip{display:flex;gap:6px;padding:8px 13px 0}
+.strip figure{margin:0;flex:1;min-width:0}
+.strip img{display:block;width:100%;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+.strip figcaption{font-size:9px;color:var(--muted);text-align:center;margin-top:2px}
+.audio-block{padding:8px 13px 0}
+.audio-block .audio-ref{margin:0 0 7px}
+.audio-block figcaption{font-size:10.5px;color:var(--muted);margin-bottom:4px}
+.audio-block audio{display:block;width:100%;height:32px}
 .frame{background:#F1ECE3}
 .frame img{display:block;width:100%;max-height:520px;object-fit:contain}
 .comment{margin:0;padding:12px 13px 0;font-size:13px;line-height:1.55;white-space:pre-wrap}
@@ -2417,7 +3455,12 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
         const image = await loadImage(source);
         if (image) refs.push(image);
       }
-      prepared.push({ ...point, frame, refs });
+      const rangeFrames = [];
+      for (const item of point.rangeFrames || []) {
+        const image = await loadImage(item.data);
+        if (image) rangeFrames.push({ ...item, image });
+      }
+      prepared.push({ ...point, frame, refs, rangeFrames });
     }
 
     const measure = document.createElement('canvas').getContext('2d');
@@ -2440,7 +3483,6 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       measure.font = `400 32px ${SHEET.font}`;
       const lines = wrapLines(measure, note || 'Sem descrição — siga as marcações no frame.', textW);
       if (point.referenceVideo) {
-        measure.font = `400 26px ${SHEET.font}`;
         const ref = point.referenceVideo;
         lines.push(
           ...wrapLines(
@@ -2449,7 +3491,17 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
             textW,
           ),
         );
-        measure.font = `400 32px ${SHEET.font}`;
+      }
+      if ((point.audioRefs || []).length) {
+        point.audioRefs.forEach((ref, audioIndex) => {
+          lines.push(
+            ...wrapLines(
+              measure,
+              `Áudio de referência (background) ${audioIndex + 1}: ${ref.name}${ref.note ? ` — ${ref.note}` : ' — use como referência de trilha/ambiência.'}`,
+              textW,
+            ),
+          );
+        });
       }
       const bodyH = lines.length * 46;
 
@@ -2459,8 +3511,10 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       const perRow = Math.max(1, Math.min(3, Math.floor((textW + refGap) / (refBoxW + refGap))));
       const refRows = point.refs.length ? Math.ceil(point.refs.length / perRow) : 0;
       const refsH = refRows ? 52 + refRows * (refBoxH + refGap) : 0;
-      const textH = 92 + bodyH + refsH;
-      const cardH = Math.max(frameH, textH) + SHEET.cardPad * 2;
+      const rangeLabelH = point.kind === 'range' ? 38 : 0;
+      const stripH = (point.rangeFrames || []).length ? 158 : 0;
+      const textH = 92 + rangeLabelH + bodyH + refsH;
+      const cardH = Math.max(frameH + stripH, textH) + SHEET.cardPad * 2;
 
       cards.push({
         ...point,
@@ -2477,6 +3531,8 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
         perRow,
         refRows,
         refsH,
+        rangeLabelH,
+        stripH,
         textH,
         cardH,
       });
@@ -2604,9 +3660,23 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
 
       drawSheetFrame(ctx, card.frame, contentX, contentY, card.frameW, card.frameH);
 
+      if (card.rangeFrames.length) {
+        const gap = 8;
+        const stripTop = contentY + card.frameH + 10;
+        const boxH = 120;
+        const boxW = Math.floor((card.frameW - gap * (card.rangeFrames.length - 1)) / card.rangeFrames.length);
+        card.rangeFrames.forEach((item, index) => {
+          const x = contentX + index * (boxW + gap);
+          drawReferenceBox(ctx, item.image, x, stripTop, boxW, boxH, ['A', 'M', 'B'][index] || String(index + 1));
+          ctx.fillStyle = SHEET.muted;
+          ctx.font = `400 18px ${SHEET.font}`;
+          ctx.fillText(fmt(item.t), x, stripTop + boxH + 4);
+        });
+      }
+
       /* cabeçalho do cartão */
       ctx.font = `700 24px ${SHEET.font}`;
-      const numberText = `PONTO ${card.number}`;
+      const numberText = card.kind === 'range' ? `TRECHO ${card.number}` : `PONTO ${card.number}`;
       const numberW = ctx.measureText(numberText).width + 30;
       ctx.fillStyle = SHEET.accentSoft;
       roundedRectPath(ctx, textX, contentY, numberW, 42, 21);
@@ -2635,8 +3705,20 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       ctx.lineTo(textX + card.textW, contentY + 62);
       ctx.stroke();
 
-      /* texto */
+      /* trecho */
       let by = contentY + 92;
+      if (card.kind === 'range') {
+        ctx.fillStyle = SHEET.accentInk;
+        ctx.font = `700 24px ${SHEET.font}`;
+        ctx.fillText(
+          `TRECHO ${fmt(card.start)} → ${fmt(card.end)} · ${Number(card.duration).toFixed(1)} s · frame em ${fmt(card.frameTime)} (${Number(card.frameTime).toFixed(1)} s)`,
+          textX,
+          by,
+        );
+        by += card.rangeLabelH;
+      }
+
+      /* texto */
       if (card.note) {
         ctx.fillStyle = SHEET.ink;
         ctx.font = `400 32px ${SHEET.font}`;
@@ -2742,7 +3824,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     if (meta.video && meta.video.sha256) lines.push(`SHA-256 do vídeo: ${meta.video.sha256}.`);
     lines.push('');
     lines.push(
-      'A imagem é uma folha única: cada ponto traz o timecode, o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado. O vídeo de referência (trecho A–B), quando houver, está em `referencias/videos/` no pacote exportado.',
+      'A imagem é uma folha única: cada ponto traz o timecode (ou o trecho A–B), o frame do vídeo com as marcações feitas à mão e, quando houver, a imagem de referência do resultado desejado. Os quadros do início/meio/fim de um trecho aparecem abaixo do frame. Os áudios de referência (background) e o vídeo de referência A–B ficam no pacote exportado, em `referencias/`.',
     );
     lines.push('');
     lines.push('Regras:');
@@ -2753,12 +3835,17 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     lines.push('5. Entregue o vídeo completo, no mesmo formato e na mesma duração, sem as marcações desenhadas.');
     lines.push('6. A imagem desta folha está anexada. Não procure arquivos no disco nem tente adivinhar o vídeo pelo nome; use a imagem e o vídeo fornecidos.');
     lines.push('7. Quando houver vídeo de referência A–B em `referencias/videos/`, copie apenas os efeitos (movimento de câmera, corte, transição, ritmo, cor, textura) do trecho; nunca o conteúdo.');
+    lines.push('8. Quando o ponto for um TRECHO A–B, altere o intervalo inteiro e mantenha a continuidade nas bordas.');
+    lines.push('9. Quando houver áudio de referência em `referencias/audios/`, use-o como referência de trilha/background do ponto (clima, energia, textura), sem descaracterizar a voz original.');
     lines.push('');
     lines.push('Pontos:');
     points.forEach((point) => {
       const label = point.intent === 'keep' ? 'Manter' : 'Ajustar';
       const text = point.text ? point.text.replace(/\n+/g, ' ') : '(sem texto — siga as marcações no frame)';
-      lines.push(`${point.number}. ${point.timecode} — ${label}: ${text}`);
+      const head = point.kind === 'range'
+        ? `TRECHO ${fmt(point.start)} → ${fmt(point.end)} (${Number(point.duration).toFixed(1)} s, frame em ${fmt(point.frameTime)} — ${Number(point.frameTime).toFixed(1)} s)`
+        : point.timecode;
+      lines.push(`${point.number}. ${head} — ${label}: ${text}`);
       if (point.referenceVideo) {
         const ref = point.referenceVideo;
         lines.push(
@@ -2766,6 +3853,11 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
             (ref.note ? ` — copiar os efeitos: ${ref.note}` : ' — copiar apenas os efeitos do trecho.'),
         );
       }
+      (point.audioRefs || []).forEach((ref, audioIndex) => {
+        lines.push(
+          `   Áudio de referência (background) ${audioIndex + 1}: ${ref.name}${ref.note ? ` — ${ref.note}` : ' — referência de trilha/ambiência.'}`,
+        );
+      });
     });
     if (Array.isArray(meta.audio) && meta.audio.length) {
       lines.push('', 'Trilha:');
@@ -2894,16 +3986,26 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       const points = state.feedbacks
         .slice()
         .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
-        .map((feedback, index) => ({
-          number: index + 1,
-          time: feedback.time,
-          timecode: fmt(feedback.time),
-          intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
-          text: feedback.text || '',
-          annotated: feedback.annotated || feedback.frame,
-          refs: feedback.refs || [],
-          referenceVideo: feedback.referenceVideo || null,
-        }));
+        .map((feedback, index) => {
+          const range = pointRange(feedback);
+          return {
+            number: index + 1,
+            kind: range ? 'range' : 'frame',
+            time: feedback.time,
+            timecode: range ? `${fmt(range.start)} → ${fmt(range.end)}` : fmt(feedback.time),
+            start: range ? range.start : null,
+            end: range ? range.end : null,
+            duration: range ? range.duration : null,
+            frameTime: Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0,
+            intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
+            text: feedback.text || '',
+            annotated: feedback.annotated || feedback.frame,
+            rangeFrames: feedback.rangeFrames || [],
+            refs: feedback.refs || [],
+            audioRefs: feedback.audioRefs || [],
+            referenceVideo: feedback.referenceVideo || null,
+          };
+        });
 
       const prompt = buildSheetPrompt(points, meta);
       meta.prompt = prompt;
@@ -3413,18 +4515,27 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     return state.feedbacks
       .slice()
       .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
-      .map((feedback) => ({
-        id: feedback.id,
-        time: feedback.time,
-        intent: feedback.sentiment === 'keep' ? 'keep' : 'fix',
-        note: feedback.text || '',
-        annotated: feedback.annotated || feedback.frame || '',
-        refs: feedback.refs || [],
-        refInfo: feedback.refInfo || [],
-        referenceVideo: feedback.referenceVideo || null,
-        strokes: feedback.strokes || [],
-        createdAt: feedback.createdAt ? new Date(feedback.createdAt).toISOString() : null,
-      }));
+      .map((feedback) => {
+        const range = pointRange(feedback);
+        return {
+          id: feedback.id,
+          kind: range ? 'range' : 'frame',
+          time: feedback.time,
+          start: range ? range.start : null,
+          end: range ? range.end : null,
+          frameTime: Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0,
+          intent: feedback.sentiment === 'keep' ? 'keep' : 'fix',
+          note: feedback.text || '',
+          annotated: feedback.annotated || feedback.frame || '',
+          rangeFrames: feedback.rangeFrames || [],
+          refs: feedback.refs || [],
+          refInfo: feedback.refInfo || [],
+          audioRefs: feedback.audioRefs || [],
+          referenceVideo: feedback.referenceVideo || null,
+          strokes: feedback.strokes || [],
+          createdAt: feedback.createdAt ? new Date(feedback.createdAt).toISOString() : null,
+        };
+      });
   }
 
   function buildAudioPayload() {
@@ -3459,14 +4570,23 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     const points = state.feedbacks
       .slice()
       .sort((a, b) => a.time - b.time || (a.createdAt || 0) - (b.createdAt || 0))
-      .map((feedback, index) => ({
-        number: index + 1,
-        time: feedback.time,
-        timecode: fmt(feedback.time),
-        intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
-        text: feedback.text || '',
-        referenceVideo: feedback.referenceVideo || null,
-      }));
+      .map((feedback, index) => {
+        const range = pointRange(feedback);
+        return {
+          number: index + 1,
+          kind: range ? 'range' : 'frame',
+          time: feedback.time,
+          timecode: range ? `${fmt(range.start)} → ${fmt(range.end)}` : fmt(feedback.time),
+          start: range ? range.start : null,
+          end: range ? range.end : null,
+          duration: range ? range.duration : null,
+          frameTime: Number(feedback.frameTime != null ? feedback.frameTime : feedback.time) || 0,
+          intent: feedback.sentiment === 'keep' ? 'keep' : 'adjust',
+          text: feedback.text || '',
+          audioRefs: (feedback.audioRefs || []).map((ref) => ({ name: ref.name, duration: ref.duration, note: ref.note })),
+          referenceVideo: feedback.referenceVideo || null,
+        };
+      });
     return buildSheetPrompt(points, meta);
   }
 
@@ -3716,6 +4836,22 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     els.video.addEventListener('timeupdate', () => {
       if (!state.scrubbing) syncSeek();
     });
+    els.video.addEventListener('timeupdate', () => {
+      if (state.previewEnd == null) return;
+      if ((els.video.currentTime || 0) >= state.previewEnd - 0.02) {
+        els.video.pause();
+        els.video.currentTime = state.previewEnd;
+        state.previewEnd = null;
+        syncSeek();
+      }
+    });
+    els.video.addEventListener('timeupdate', () => tickRange());
+    els.video.addEventListener('ended', () => {
+      if (state.captureMode !== 'range' || !state.rangeArmed) return;
+      const start = state.rangeDraft.start;
+      if (start != null && state.duration - start >= 0.5) closeRangeAt(state.duration);
+      else toast('O vídeo terminou antes de 0,5 s de trecho. Marque o A mais para trás.', { kind: 'warn', icon: 'i-range' });
+    });
     els.video.addEventListener('seeked', syncSeek);
     els.video.addEventListener('timeupdate', () => syncAudio());
     els.video.addEventListener('play', () => syncAudio(true));
@@ -3739,6 +4875,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     els.seek.addEventListener('input', () => {
       const duration = state.duration || 0;
       if (!duration) return;
+      state.previewEnd = null;
       els.video.currentTime = clamp(parseFloat(els.seek.value), 0, duration);
       els.seek.style.setProperty('--pct', `${(els.video.currentTime / duration) * 100}%`);
       updateTimeLabel();
@@ -3755,7 +4892,24 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       else els.player.requestFullscreen().catch(() => toast('Tela cheia não disponível.', { kind: 'warn' }));
     });
 
-    els.captureBtn.addEventListener('click', captureFrame);
+    els.captureBtn.addEventListener('click', primaryCapture);
+
+    $$('.capture-mode').forEach((button) => {
+      button.addEventListener('click', () => chooseCaptureMode(button.dataset.mode));
+    });
+    els.rangeMarkA.addEventListener('click', () => markRangePoint('start'));
+    els.rangeMarkB.addEventListener('click', () => markRangePoint('end'));
+    els.rangeStart.addEventListener('change', readRangeInputs);
+    els.rangeEnd.addEventListener('change', readRangeInputs);
+    els.rangeClear.addEventListener('click', () => {
+      if (!state.rangeArmed && state.rangeDraft.start == null) return;
+      resetRangeSelection();
+      toast('Seleção de trecho limpa.', { icon: 'i-range' });
+    });
+    els.draftRangeStart.addEventListener('change', applyDraftRangeInputs);
+    els.draftRangeEnd.addEventListener('change', applyDraftRangeInputs);
+    els.draftRangeMarkA.addEventListener('click', () => markDraftRangePoint('start'));
+    els.draftRangeMarkB.addEventListener('click', () => markDraftRangePoint('end'));
 
     $$('.tool[data-tool]').forEach((button) => {
       button.addEventListener('click', () => setTool(button.dataset.tool));
@@ -3852,6 +5006,42 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       if (files.length) addRefFiles(files);
     });
 
+    els.audioRefBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      els.audioRefInput.click();
+    });
+    els.audioRefZone.addEventListener('click', (event) => {
+      if (event.target.closest('#audioRefBtn, .audio-ref')) return;
+      if (!state.draft) {
+        toast('Capture um frame ou trecho antes de adicionar um áudio de referência.', { kind: 'warn' });
+        return;
+      }
+      els.audioRefInput.click();
+    });
+    els.audioRefInput.addEventListener('change', (event) => {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      addAudioRefFiles(files);
+    });
+    ['dragenter', 'dragover'].forEach((name) => {
+      els.audioRefZone.addEventListener(name, (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        els.audioRefZone.classList.add('is-drop');
+      });
+    });
+    ['dragleave', 'drop'].forEach((name) => {
+      els.audioRefZone.addEventListener(name, (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        els.audioRefZone.classList.remove('is-drop');
+      });
+    });
+    els.audioRefZone.addEventListener('drop', (event) => {
+      const files = Array.from(event.dataTransfer ? event.dataTransfer.files : []);
+      if (files.length) addAudioRefFiles(files);
+    });
+
     els.pointRefVideoBtn.addEventListener('click', () => els.pointRefVideoInput.click());
     els.pointRefVideoInput.addEventListener('change', (event) => {
       const file = event.target.files && event.target.files[0];
@@ -3919,7 +5109,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       if (draftHasContent()) {
         const ok = await confirmDialog({
           title: 'Descartar feedback',
-          message: 'Anotações, desenhos e referências deste frame serão perdidos.',
+          message: 'Anotações, desenhos e referências deste ponto serão perdidos.',
           confirm: 'Descartar',
           danger: true,
         });
@@ -3937,9 +5127,16 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       const feedback = state.feedbacks.find((item) => item.id === card.dataset.id);
       if (!feedback) return;
       switch (target.dataset.act) {
-        case 'view':
-          openLightbox(feedback.annotated || feedback.frame, `Frame · ${fmt(feedback.time)}`);
+        case 'view': {
+          const range = pointRange(feedback);
+          openLightbox(
+            feedback.annotated || feedback.frame,
+            range
+              ? `Trecho ${fmt(range.start)} → ${fmt(range.end)} · frame em ${fmt(feedback.frameTime != null ? feedback.frameTime : feedback.time)}`
+              : `Frame · ${fmt(feedback.time)}`,
+          );
           break;
+        }
         case 'jump':
           jumpTo(feedback);
           break;
@@ -4035,7 +5232,8 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       event.preventDefault();
     });
     window.addEventListener('drop', (event) => {
-      if (event.target.closest('#refZone')) return;
+      if (event.target.closest('#refZone') || event.target.closest('#audioRefZone')) return;
+      if (event.target.closest('#curadorView')) return;
       event.preventDefault();
       const files = Array.from(event.dataTransfer ? event.dataTransfer.files : []);
       if (!files.length) return;
@@ -4044,10 +5242,12 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       );
       if (video) openVideo(video);
       else if ((files[0].type || '').startsWith('image/') && state.draft) addRefFiles(files);
-      else toast('Solte um vídeo ou uma imagem de referência.', { kind: 'warn' });
+      else if ((files[0].type || '').startsWith('audio/') && state.draft) addAudioRefFiles(files);
+      else toast('Solte um vídeo, uma imagem ou um áudio de referência.', { kind: 'warn' });
     });
 
     document.addEventListener('paste', (event) => {
+      if (document.body.classList.contains('view-curador')) return;
       if (!state.draft) return;
       const files = Array.from((event.clipboardData && event.clipboardData.items) || [])
         .filter((item) => (item.type || '').startsWith('image/'))
@@ -4099,6 +5299,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       }
 
       if (document.body.classList.contains('view-storyboard')) return;
+      if (document.body.classList.contains('view-curador')) return;
 
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !els.panelBody.hidden) {
         event.preventDefault();
@@ -4142,7 +5343,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
       const key = event.key.toLowerCase();
       if (key === 'c') {
         event.preventDefault();
-        captureFrame();
+        primaryCapture();
       } else if (key === 's' && !els.panelBody.hidden) {
         event.preventDefault();
         saveFeedback();
@@ -4182,6 +5383,7 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
     updateMuteIcon();
     setTool('pen');
     setColor('#FF4D0D');
+    setCaptureMode('frame');
     els.exportBtn.disabled = true;
     els.captureBtn.disabled = true;
     renderAudioBands();

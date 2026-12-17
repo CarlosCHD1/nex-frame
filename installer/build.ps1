@@ -16,6 +16,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $payload 'exports') | Out-N
 Copy-Item (Join-Path $root 'server.mjs') $payload
 Copy-Item (Join-Path $root 'bridge-core.mjs') $payload
 Copy-Item (Join-Path $root 'storyboard-core.mjs') $payload
+Copy-Item (Join-Path $root 'curador-core.mjs') $payload
+Copy-Item (Join-Path $root 'curador-media.mjs') $payload
 Copy-Item (Join-Path $root 'mcp-server.mjs') $payload
 Copy-Item (Join-Path $root 'start.mjs') $payload
 Copy-Item (Join-Path $root 'stop.mjs') $payload

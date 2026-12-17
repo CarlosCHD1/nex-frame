@@ -165,6 +165,10 @@ export async function listProjects() {
       video: brief.video?.name || '',
       duration: brief.video?.duration || 0,
       points: Array.isArray(brief.points) ? brief.points.length : 0,
+      ranges: Array.isArray(brief.points) ? brief.points.filter((point) => point.kind === 'range').length : 0,
+      audioRefs: Array.isArray(brief.points)
+        ? brief.points.reduce((total, point) => total + (Array.isArray(point.audioRefs) ? point.audioRefs.length : 0), 0)
+        : 0,
       audio: Array.isArray(brief.audio) ? brief.audio.length : 0,
       sha256: brief.video?.sha256 || '',
       updatedAt: brief.updatedAt || '',
@@ -261,17 +265,76 @@ export async function publishProject(meta) {
       }
     }
 
+    const rangeFrames = [];
+    const inputRangeFrames = Array.isArray(input.rangeFrames) ? input.rangeFrames : [];
+    for (let frameIndex = 0; frameIndex < inputRangeFrames.length; frameIndex += 1) {
+      const item = inputRangeFrames[frameIndex];
+      const decoded = decodeDataUrl(item && item.data);
+      if (!decoded) continue;
+      const label = ['a', 'm', 'b'][frameIndex] || String(frameIndex + 1);
+      const ext = extensionFor(decoded.mime, 'quadro.jpg');
+      const saved = await saveDataAsset(dir, path.join('frames', 'trechos', `${prefix}-${label}.${ext}`), item.data);
+      if (!saved) continue;
+      rangeFrames.push({
+        label,
+        time: Number(item.t) || 0,
+        timecode: timecode(item.t),
+        file: saved.relative,
+        path: path.join(dir, saved.relative),
+        url: projectUrl(projectId, saved.relative),
+        sha256: saved.sha256,
+      });
+    }
+
+    const audioRefs = [];
+    const inputAudioRefs = Array.isArray(input.audioRefs) ? input.audioRefs : [];
+    for (let audioIndex = 0; audioIndex < inputAudioRefs.length; audioIndex += 1) {
+      const item = inputAudioRefs[audioIndex];
+      const decoded = decodeDataUrl(item && item.data);
+      if (!decoded) continue;
+      const ext = extensionFor(decoded.mime, item.name);
+      const saved = await saveDataAsset(
+        dir,
+        path.join('refs', 'audio', `${prefix}-audio-${String(audioIndex + 1).padStart(2, '0')}.${ext}`),
+        item.data,
+      );
+      if (!saved) continue;
+      audioRefs.push({
+        kind: 'audio',
+        name: String(item.name || `audio-${audioIndex + 1}`),
+        file: saved.relative,
+        path: path.join(dir, saved.relative),
+        url: projectUrl(projectId, saved.relative),
+        sha256: saved.sha256,
+        size: Number(item.size) || saved.bytes,
+        mime: decoded.mime,
+        duration: Number(item.duration) || 0,
+        note: String(item.note || '').trim(),
+      });
+    }
+
+    const kind = input.kind === 'range' ? 'range' : 'frame';
+    const start = kind === 'range' ? Math.max(0, Number(input.start != null ? input.start : input.time) || 0) : null;
+    const end = kind === 'range' ? Math.max(Number(input.end) || start || 0, start || 0) : null;
+
     points.push({
       id,
+      kind,
       time: Math.round((Number(input.time) || 0) * 1000) / 1000,
       timecode: timecode(input.time),
+      start: start === null ? null : Math.round(start * 1000) / 1000,
+      end: end === null ? null : Math.round(end * 1000) / 1000,
+      duration: kind === 'range' ? Math.round(Math.max(0, (end || 0) - (start || 0)) * 1000) / 1000 : null,
+      frameTime: Math.round((Number(input.frameTime != null ? input.frameTime : input.time) || 0) * 1000) / 1000,
       intent: input.intent === 'keep' ? 'keep' : 'fix',
       note: String(input.note || input.text || '').trim(),
       frame: savedFrame ? savedFrame.relative : null,
       framePath: savedFrame ? path.join(dir, savedFrame.relative) : null,
       frameSha256: savedFrame ? savedFrame.sha256 : null,
       frameUrl: savedFrame ? projectUrl(projectId, savedFrame.relative) : null,
+      rangeFrames,
       refs,
+      audioRefs,
       referenceVideo,
       strokes: Array.isArray(input.strokes) ? input.strokes : [],
       createdAt: input.createdAt || null,
@@ -337,6 +400,8 @@ export async function publishProject(meta) {
     prompt: String(meta?.prompt || ''),
     stats: {
       points: points.length,
+      ranges: points.filter((point) => point.kind === 'range').length,
+      audioRefs: points.reduce((total, point) => total + (point.audioRefs?.length || 0), 0),
       audio: audio.length,
       duration: video.duration,
     },
@@ -593,6 +658,32 @@ const TOOLS = [
       properties: {
         projectId: { type: 'string' },
         pointId: { type: 'string', description: 'ID do ponto no Brief.' },
+      },
+      required: ['projectId', 'pointId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_get_range_frames',
+    description: 'Retorna os quadros de inicio, meio e fim de um ponto de TRECHO A-B (kind "range"), com caminho, URL e SHA-256 de cada quadro. Use para entender o movimento do trecho antes de altera-lo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        pointId: { type: 'string', description: 'ID do ponto de trecho no Brief.' },
+      },
+      required: ['projectId', 'pointId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'nexframe_get_audio_reference',
+    description: 'Retorna os audios de referencia (background) de um ponto: nome, caminho local, URL, SHA-256, duracao e observacao. Use como referencia de trilha/ambiencia do ponto.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        pointId: { type: 'string' },
       },
       required: ['projectId', 'pointId'],
       additionalProperties: false,
@@ -895,6 +986,9 @@ async function callTool(name, args) {
       content: [
         textContent(
           `Frame do ponto ${point.id} — ${point.timecode} — ${point.intent === 'keep' ? 'manter' : 'ajustar'}.\n` +
+            (point.kind === 'range'
+              ? `Este ponto e um TRECHO: ${point.start}s a ${point.end}s (${Number(point.duration || 0).toFixed(1)} s); o frame anotado e de ${Number(point.frameTime || 0).toFixed(2)}s. Use nexframe_get_range_frames para os quadros A/M/B.\n`
+              : '') +
             `frame: ${point.frame}\n` +
             `framePath: ${point.framePath || file}\n` +
             `frameSha256: ${point.frameSha256 || 'nao calculado'}\n` +
@@ -905,6 +999,61 @@ async function callTool(name, args) {
       ],
       isError: false,
     };
+  }
+
+  if (name === 'nexframe_get_range_frames') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    const point = (brief.points || []).find((item) => item.id === args?.pointId);
+    if (!point) return toolResult('Ponto nao encontrado.', true);
+    if (point.kind !== 'range' || !Array.isArray(point.rangeFrames) || !point.rangeFrames.length) {
+      return toolResult('Este ponto nao e um trecho A-B com quadros salvos.', true);
+    }
+    const content = [
+      textContent(
+        `Quadros do trecho ${timecode(point.start)} a ${timecode(point.end)} (${Number(point.duration || 0).toFixed(1)} s).\n` +
+          `frame anotado: ${point.framePath || point.frame}\n` +
+          point.rangeFrames
+            .map(
+              (frame) =>
+                `quadro ${frame.label} (${frame.timecode}): ${frame.path} | sha256: ${frame.sha256} | url: ${frame.url}`,
+            )
+            .join('\n') +
+          '\nAs imagens seguem abaixo, na ordem A, M e B. Use-as para entender o movimento do trecho; nao procure arquivos pelo nome.',
+      ),
+    ];
+    for (const frame of point.rangeFrames) {
+      const file = path.join(projectDir(brief.projectId), frame.file);
+      const data = await readFile(file);
+      content.push({ type: 'image', data: data.toString('base64'), mimeType: mimeFor(file) });
+    }
+    return { content, isError: false };
+  }
+
+  if (name === 'nexframe_get_audio_reference') {
+    const brief = await readBrief(args?.projectId);
+    if (!brief) return toolResult('Projeto nao encontrado.', true);
+    const point = (brief.points || []).find((item) => item.id === args?.pointId);
+    if (!point) return toolResult('Ponto nao encontrado.', true);
+    const refs = Array.isArray(point.audioRefs) ? point.audioRefs : [];
+    if (!refs.length) return toolResult('Este ponto nao tem audio de referencia.', true);
+    return toolResult(
+      JSON.stringify(
+        {
+          projectId: brief.projectId,
+          pointId: point.id,
+          kind: point.kind,
+          timecode: point.timecode,
+          start: point.start,
+          end: point.end,
+          audioRefs: refs,
+          instruction:
+            'Use estes audios como referencia de trilha/background do ponto (clima, energia, textura). Quando o ponto for um trecho A-B, aplique a referencia dentro do intervalo; preserve a voz/audio original quando o pedido nao for trocar o som.',
+        },
+        null,
+        2,
+      ),
+    );
   }
 
   if (name === 'nexframe_save_edit_plan') {
@@ -1051,7 +1200,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; quando o ponto tiver referenceVideo, use nexframe_get_reference_video para ler o caminho/URL, o trecho A-B e a observacao, e copie os EFEITOS desse trecho (movimento de camera, corte, transicao, ritmo, cor, textura), nunca o conteudo; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
+            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; pontos com kind "range" valem para o trecho start-end inteiro e nexframe_get_range_frames devolve os quadros A/M/B; quando houver audioRefs, use nexframe_get_audio_reference e trate o audio como referencia de trilha/background do ponto; quando o ponto tiver referenceVideo, use nexframe_get_reference_video para ler o caminho/URL, o trecho A-B e a observacao, e copie os EFEITOS desse trecho (movimento de camera, corte, transicao, ritmo, cor, textura), nunca o conteudo; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
         },
       };
     }
