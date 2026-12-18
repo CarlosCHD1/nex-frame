@@ -742,7 +742,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_get_brief',
-    description: 'Le o Brief do storyboard social: video, estilos, roteiro (hook/caption/cta) e cada quadro (~5s) com frame real, sketch, styled, script, texto na tela, prompt e caminhos/hashes.',
+    description: 'Le o Brief do storyboard: video, formato, modelo, estilos, roteiro (abertura/descricao/CTA) e cada cena com frame real, sketch, styled, script, texto na tela, prompt e caminhos/hashes.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
@@ -752,7 +752,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_set_plan',
-    description: 'Define/atualiza o roteiro do storyboard social (~1 quadro a cada 5s): label, start, end, visual, script (fala/narracao), onScreenText, prompt e note, mais hook/caption/cta. Preserva as imagens existentes.',
+    description: 'Define/atualiza o roteiro do storyboard: label, start, end, visual, script (fala/narracao), onScreenText, prompt e note, mais hook/caption/cta. Preserva as imagens existentes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -862,7 +862,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_auto_plan',
-    description: 'Modo automatico: analisa os frames reais com a chave OpenAI configurada e escreve o roteiro social (1 quadro a cada ~5s, hook/caption/cta).',
+    description: 'Modo automatico: analisa as cenas reais com a chave OpenAI configurada e escreve o roteiro do storyboard (abertura/descricao/CTA), respeitando o modelo e o formato do Brief.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, count: { type: 'number' } },
@@ -872,7 +872,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_auto_sketches',
-    description: 'Modo automatico: gera os sketches a lapis de cada quadro (~5s) usando a chave OpenAI configurada.',
+    description: 'Modo automatico: gera os sketches a lapis de cada cena usando a chave OpenAI configurada.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, count: { type: 'number' } },
@@ -892,7 +892,7 @@ const TOOLS = [
   },
   {
     name: 'storyboard_cost',
-    description: 'Estimativa de custo do storyboard automatico em USD para N quadros (~5s cada).',
+    description: 'Estimativa de custo do storyboard automatico em USD para N cenas.',
     inputSchema: {
       type: 'object',
       properties: { frames: { type: 'number' }, quality: { type: 'string' } },
@@ -1200,7 +1200,7 @@ export async function handleRpc(message) {
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: 'nex-frame', version: '1.0.0' },
           instructions:
-            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; pontos com kind "range" valem para o trecho start-end inteiro e nexframe_get_range_frames devolve os quadros A/M/B; quando houver audioRefs, use nexframe_get_audio_reference e trate o audio como referencia de trilha/background do ponto; quando o ponto tiver referenceVideo, use nexframe_get_reference_video para ler o caminho/URL, o trecho A-B e a observacao, e copie os EFEITOS desse trecho (movimento de camera, corte, transicao, ritmo, cor, textura), nunca o conteudo; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard social: o app amostra 1 frame a cada ~5s; o Brief traz video, estilos, hook/caption/cta e cada quadro com script e onScreenText. Se o seu modelo for multimodal, leia os frames reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video e o formato vertical. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
+            'Nex-Frame Bridge (editor + storyboard social). Leia o Brief antes de propor qualquer edicao. O video.sha256 identifica o video correto. Editor: cada ponto tem framePath/frameSha256/frameUrl e nexframe_get_frame devolve a imagem; pontos com kind "range" valem para o trecho start-end inteiro e nexframe_get_range_frames devolve os quadros A/M/B; quando houver audioRefs, use nexframe_get_audio_reference e trate o audio como referencia de trilha/background do ponto; quando o ponto tiver referenceVideo, use nexframe_get_reference_video para ler o caminho/URL, o trecho A-B e a observacao, e copie os EFEITOS desse trecho (movimento de camera, corte, transicao, ritmo, cor, textura), nunca o conteudo; use nexframe_save_edit_plan e nexframe_render_audio. Storyboard: o Brief traz video, formato alvo, modelo (settings.preset), estilos, hook/caption/cta e cada cena com script e onScreenText. Se o seu modelo for multimodal, leia as cenas reais com storyboard_get_frame e escreva o roteiro: use storyboard_set_plan com frames (label, start, end, visual, script, onScreenText, prompt, note) e social (hook, caption, cta), preservando o contexto do video, os tempos das cenas reais e o formato alvo. Para imagens use storyboard_add_frame; para estilo, storyboard_get_style. Com a chave OpenAI configurada no app, storyboard_auto_plan/sketches/style geram automaticamente; sem chave, proponha o roteiro e peca as imagens no chat.',
         },
       };
     }

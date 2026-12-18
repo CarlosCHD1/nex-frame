@@ -58,6 +58,8 @@
     shots: $('#sbShots'),
     aspect: $('#sbAspect'),
     direction: $('#sbDirection'),
+    presets: Array.from(document.querySelectorAll('#sbPresets [data-preset]')),
+    presetHint: $('#sbPresetHint'),
     status: $('#sbStatus'),
     grid: $('#sbGrid'),
     sampleBtn: $('#sbSampleBtn'),
@@ -82,7 +84,6 @@
     planModel: $('#sbPlanModel'),
     imageModel: $('#sbImageModel'),
     quality: $('#sbQuality'),
-    settingsFrames: $('#sbSettingsFrames'),
     settingsCost: $('#sbSettingsCost'),
     testKey: $('#sbTestKey'),
     saveSettings: $('#sbSaveSettings'),
@@ -115,7 +116,7 @@
     projectId: null,
     frames: [],
     styles: [],
-    settings: { shots: 4, aspect: '9:16', direction: '', cadence: 5 },
+    settings: { shots: 4, aspect: '9:16', direction: '', cadence: 5, preset: 'shorts' },
     social: { hook: '', caption: '', cta: '' },
     published: null,
     selectedId: null,
@@ -123,6 +124,75 @@
     openai: null,
     busy: false,
   };
+
+  // Modelos prontos para YouTube. Cada um define o formato, uma sugestão de
+  // quantidade de cenas e o contexto que o roteiro automático recebe.
+  const PRESETS = {
+    shorts: {
+      label: 'Shorts',
+      hint: 'Vertical e direto: gancho nos primeiros segundos, uma ideia por cena e chamada final.',
+      placeholder: 'Ex.: mostrar o resultado primeiro, tom leve, texto curto na tela.',
+      aspect: '9:16',
+      platform: 'YouTube Shorts',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 4), 4, 12),
+    },
+    longo: {
+      label: 'Vídeo longo',
+      hint: 'Horizontal: abertura forte, seções claras e chamada no fim.',
+      placeholder: 'Ex.: vídeo explicativo em 3 partes, tom calmo, mostrar gráficos e exemplos.',
+      aspect: '16:9',
+      platform: 'YouTube',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 20), 6, 16),
+    },
+    tutorial: {
+      label: 'Tutorial',
+      hint: 'Passo a passo numerado, do problema ao resultado.',
+      placeholder: 'Ex.: ensinar a configurar a ferramenta; mostrar cada passo e o resultado final.',
+      aspect: '16:9',
+      platform: 'YouTube',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 15), 6, 16),
+    },
+    review: {
+      label: 'Review',
+      hint: 'Produto na prática: pontos fortes, ressalvas e recomendação.',
+      placeholder: 'Ex.: review honesto do produto, mostrar detalhes e para quem ele serve.',
+      aspect: '16:9',
+      platform: 'YouTube',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 12), 5, 14),
+    },
+    podcast: {
+      label: 'Podcast',
+      hint: 'Pergunta central, blocos de conversa e melhores falas.',
+      placeholder: 'Ex.: destacar as melhores falas da entrevista sobre produtividade.',
+      aspect: '16:9',
+      platform: 'YouTube',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 60), 4, 12),
+    },
+    vlog: {
+      label: 'Vlog',
+      hint: 'O dia em cenas: momentos espontâneos e chamada para acompanhar.',
+      placeholder: 'Ex.: vlog do dia, mostrar bastidores, tom espontâneo e música leve.',
+      aspect: '16:9',
+      platform: 'YouTube',
+      shots: (duration) => clamp(Math.ceil((Number(duration) || 0) / 10), 6, 16),
+    },
+  };
+
+  function presetFor(key) {
+    return PRESETS[key] || PRESETS.shorts;
+  }
+
+  function sizeForAspect(aspect = state.settings.aspect) {
+    return aspect === '16:9' ? '1536x1024' : aspect === '1:1' ? '1024x1024' : '1024x1536';
+  }
+
+  function aspectLabel(aspect = state.settings.aspect) {
+    return aspect === '16:9' ? 'horizontal 16:9' : aspect === '1:1' ? 'quadrada 1:1' : 'vertical 9:16';
+  }
+
+  function hasPlanContent() {
+    return state.frames.some((frame) => frame.script || frame.onScreenText || frame.prompt || frame.note);
+  }
 
   const DB = {
     _promise: null,
@@ -293,10 +363,10 @@
       : 'Ainda não há imagem de estilo; faça o sketch a lápis.';
     return [
       'Crie um storyboard sketch a lápis, preto e branco, traço solto, papel branco, sem texto, sem legenda, sem cor e sem logotipo.',
-      `Quadro ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
+      `Cena ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
       frame.script ? `Roteiro/fala deste trecho (contexto; não desenhar texto): ${frame.script}` : '',
       frame.onScreenText ? `Texto na tela (não desenhar): ${frame.onScreenText}` : '',
-      'Composição vertical 9:16 para Reels/TikTok, simples e legível em miniatura, mantendo o enquadramento e os sujeitos do frame real anexado.',
+      `Composição ${aspectLabel()}, para YouTube, simples e legível em miniatura, mantendo o enquadramento e os sujeitos da cena real anexada.`,
       style,
       'Não procure arquivos no disco; use o frame real e as referências anexadas.',
     ].filter(Boolean).join('\n');
@@ -307,8 +377,8 @@
       ? 'Use as imagens de referência de estilo anexadas como alvo visual: paleta, traço, textura, iluminação e acabamento.'
       : 'Não há imagens de estilo anexadas; mantenha o sketch a lápis.';
     return [
-      'Refaça este quadro de storyboard no estilo visual das imagens de referência anexadas.',
-      `Quadro ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
+      'Refaça esta cena do storyboard no estilo visual das imagens de referência anexadas.',
+      `Cena ${frame.index} (${fmt(frame.start || 0)}–${fmt(frame.end || 0)}): ${frame.prompt || frame.note || frame.label}.`,
       frame.script ? `Roteiro/fala deste trecho (contexto; não desenhar texto): ${frame.script}` : '',
       style,
       'Preserve a composição e os sujeitos do sketch; sem texto, legenda ou logotipo.',
@@ -381,7 +451,7 @@
     if (!state.videoFile || !state.duration) return [];
     const total = clamp(Math.round(Number(count) || cadenceFor(state.duration)), 1, 30);
     const frames = [];
-    setStatus(`Extraindo ${total} take(s) reais (1 a cada ~5 s)…`);
+    setStatus(`Extraindo ${total} ${total === 1 ? 'cena real' : 'cenas reais'}…`);
     for (let index = 0; index < total; index += 1) {
       const start = (state.duration * index) / total;
       const end = (state.duration * (index + 1)) / total;
@@ -418,6 +488,7 @@
       const ok = window.confirm('Trocar o vídeo reinicia o storyboard deste projeto. Continuar?');
       if (!ok) return;
     }
+    const keepPreset = PRESETS[state.settings?.preset] ? state.settings.preset : 'shorts';
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = URL.createObjectURL(file);
     state.videoFile = file;
@@ -433,7 +504,13 @@
     state.styles = [];
     state.published = null;
     state.social = { hook: '', caption: '', cta: '' };
-    state.settings = { shots: 4, aspect: '9:16', direction: '', cadence: 5 };
+    state.settings = {
+      shots: 4,
+      aspect: presetFor(keepPreset).aspect,
+      direction: '',
+      cadence: 5,
+      preset: keepPreset,
+    };
     els.video.src = state.objectUrl;
     els.video.load();
     setStatus('Abrindo o vídeo…');
@@ -447,39 +524,103 @@
     state.width = els.video.videoWidth || 0;
     state.height = els.video.videoHeight || 0;
     const restored = await DB.get(state.projectKey);
-    let isNewProject = false;
     if (restored && Array.isArray(restored.frames) && restored.frames.length) {
       state.projectId = restored.projectId || state.projectId;
       state.frames = restored.frames;
       state.styles = Array.isArray(restored.styles) ? restored.styles : [];
       state.settings = { ...state.settings, ...(restored.settings || {}) };
+      if (!PRESETS[state.settings.preset]) state.settings.preset = state.settings.aspect === '16:9' ? 'longo' : 'shorts';
+      if (!['9:16', '16:9', '1:1'].includes(state.settings.aspect))
+        state.settings.aspect = presetFor(state.settings.preset).aspect;
+      state.settings.shots = state.frames.length;
       state.social = restored.social || state.social;
       state.published = restored.published || null;
-      els.shots.value = String(state.settings.shots || cadenceFor(state.duration));
-      els.aspect.value = state.settings.aspect || '9:16';
-      els.direction.value = state.settings.direction || '';
-      setStatus(`Projeto retomado com ${state.frames.length} quadro(s).`);
+      syncForm();
+      setStatus(`Projeto retomado com ${state.frames.length} ${state.frames.length === 1 ? 'cena' : 'cenas'}.`);
     } else {
-      isNewProject = true;
-      state.settings.shots = cadenceFor(state.duration);
-      state.settings.aspect = '9:16';
-      els.shots.value = String(state.settings.shots);
-      els.aspect.value = state.settings.aspect;
-      els.direction.value = '';
+      state.settings.preset = keepPreset;
+      state.settings.aspect = presetFor(keepPreset).aspect;
+      state.settings.shots = presetFor(keepPreset).shots(state.duration);
+      syncForm();
       const frames = await sampleFrames(state.settings.shots);
       if (!frames.length) {
         toast('Não consegui extrair frames deste vídeo.', true);
         return;
       }
-      setStatus(`${state.frames.length} take(s) reais extraídos. O agente vai analisar o contexto e montar o roteiro.`);
+      state.settings.shots = state.frames.length;
+      syncForm();
+      setStatus(
+        `${state.frames.length} ${state.frames.length === 1 ? 'cena real extraída' : 'cenas reais extraídas'}. Gere o roteiro ou escreva cada cena à mão.`,
+      );
       await save();
     }
     renderAll();
     updateAutoButtons();
     updateCost();
-    if (isNewProject && state.openai?.configured) {
-      autoStep('plan').catch((error) => toast(error.message, true));
+  }
+
+  function syncForm() {
+    state.settings.preset = PRESETS[state.settings.preset] ? state.settings.preset : 'shorts';
+    const preset = presetFor(state.settings.preset);
+    if (!['9:16', '16:9', '1:1'].includes(state.settings.aspect))
+      state.settings.aspect = preset.aspect;
+    if (state.frames.length) state.settings.shots = state.frames.length;
+    els.aspect.value = state.settings.aspect;
+    els.shots.value = String(state.settings.shots || preset.shots(state.duration));
+    els.direction.value = state.settings.direction || '';
+    for (const button of els.presets) {
+      const on = button.dataset.preset === state.settings.preset;
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
+    if (els.presetHint) els.presetHint.textContent = preset.hint;
+    els.direction.placeholder = preset.placeholder;
+  }
+
+  async function applyPreset(key) {
+    if (!PRESETS[key]) return;
+    state.settings.preset = key;
+    state.settings.aspect = PRESETS[key].aspect;
+    if (!state.frames.length) state.settings.shots = PRESETS[key].shots(state.duration);
+    syncForm();
+    await save();
+    updateCost();
+  }
+
+  async function changeSceneCount(value) {
+    const count = clamp(Math.round(Number(value) || 1), 1, 30);
+    if (!state.videoFile) {
+      state.settings.shots = count;
+      els.shots.value = String(count);
+      await save();
+      return true;
+    }
+    if (count === state.frames.length) {
+      state.settings.shots = count;
+      els.shots.value = String(count);
+      await save();
+      updateCost();
+      return true;
+    }
+    const worked = state.frames.some(
+      (frame) => frame.script || frame.onScreenText || frame.prompt || frame.note || frame.sketch || frame.styled,
+    );
+    if (
+      worked &&
+      !window.confirm(
+        `Mudar para ${count} cenas recria as imagens reais e limpa o roteiro e as imagens geradas. Continuar?`,
+      )
+    )
+      return false;
+    state.settings.shots = count;
+    const frames = await sampleFrames(count);
+    if (!frames.length) return false;
+    state.settings.shots = state.frames.length;
+    state.published = null;
+    await save();
+    renderAll();
+    updateCost();
+    return true;
   }
 
   /* ---------------------------------------------------------
@@ -503,22 +644,11 @@
         renderStyles();
         save();
         updateCost();
+        updateAutoButtons();
       });
       item.append(image, remove);
       els.styles.append(item);
     });
-  }
-
-  function makeButton(label, handler, className = 'btn btn-quiet') {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = className;
-    button.textContent = label;
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      handler();
-    });
-    return button;
   }
 
   function renderGrid() {
@@ -526,23 +656,29 @@
     if (!state.frames.length) {
       const empty = document.createElement('div');
       empty.className = 'sb-empty';
-      empty.innerHTML = '<h3>Nenhum quadro ainda</h3><p>Escolha o vídeo e extraia os takes.</p>';
+      empty.innerHTML = '<h3>Nenhuma cena ainda</h3><p>Escolha o vídeo para extrair as cenas reais.</p>';
       els.grid.append(empty);
       return;
     }
     state.frames.forEach((frame) => {
       const card = document.createElement('article');
       card.className = 'sb-card';
-      const imageWrap = document.createElement('div');
-      imageWrap.className = 'sb-card-image';
       const kind = activeKind(frame);
+      const imageWrap = document.createElement('button');
+      imageWrap.type = 'button';
+      imageWrap.className = 'sb-card-image';
+      imageWrap.setAttribute('aria-label', `Abrir cena ${frame.index}`);
       const img = document.createElement('img');
       img.src = activeImage(frame);
-      img.alt = frame.label;
+      img.alt = `Cena ${frame.index} — ${frame.label}`;
+      img.loading = 'lazy';
       const badge = document.createElement('span');
       badge.className = `sb-kind is-${kind}`;
       badge.textContent = kindLabel(kind);
-      imageWrap.append(img, badge);
+      const number = document.createElement('span');
+      number.className = 'sb-card-num';
+      number.textContent = String(frame.index).padStart(2, '0');
+      imageWrap.append(img, badge, number);
       imageWrap.addEventListener('click', () => openDetail(frame.id));
 
       const body = document.createElement('div');
@@ -550,36 +686,34 @@
       const top = document.createElement('div');
       top.className = 'sb-card-top';
       const label = document.createElement('strong');
-      label.textContent = `${String(frame.index).padStart(2, '0')} · ${frame.label}`;
+      label.textContent = frame.label;
       const time = document.createElement('span');
       time.textContent = timeRange(frame);
       top.append(label, time);
-      const note = document.createElement('p');
-      note.className = 'sb-card-note';
-      note.textContent = frame.note || 'Sem observação.';
       const script = document.createElement('p');
       script.className = 'sb-card-script';
-      script.textContent = frame.script || frame.prompt || 'Sem roteiro.';
-      const onScreen = document.createElement('p');
-      onScreen.className = 'sb-card-on-screen';
-      onScreen.textContent = frame.onScreenText || '';
-      const prompt = document.createElement('p');
-      prompt.className = 'sb-card-prompt';
-      prompt.textContent = frame.prompt || 'Sem prompt visual.';
-      const actions = document.createElement('div');
-      actions.className = 'sb-card-actions';
-      actions.append(
-        makeButton('Abrir', () => openDetail(frame.id), 'btn btn-outline'),
-        makeButton('Copiar sketch', async () => {
-          const ok = await copyText(sketchPromptFor(frame));
-          toast(ok ? 'Pedido de sketch copiado. Anexe o frame real no chat.' : 'Não consegui copiar.', !ok);
-        }),
-        makeButton('Copiar estilo', async () => {
-          const ok = await copyText(stylePromptFor(frame));
-          toast(ok ? 'Pedido de estilo copiado. Anexe o sketch e as referências.' : 'Não consegui copiar.', !ok);
-        }),
-      );
-      body.append(top, note, script, onScreen, prompt, actions);
+      const text = frame.script || frame.prompt || '';
+      script.textContent = text || 'Sem roteiro ainda. Abra a cena para escrever.';
+      if (!text) script.classList.add('is-empty');
+      body.append(top, script);
+      if (frame.onScreenText) {
+        const onScreen = document.createElement('p');
+        onScreen.className = 'sb-card-on-screen';
+        onScreen.textContent = `Na tela: ${frame.onScreenText}`;
+        body.append(onScreen);
+      }
+      if (frame.note) {
+        const note = document.createElement('p');
+        note.className = 'sb-card-note';
+        note.textContent = frame.note;
+        body.append(note);
+      }
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'sb-card-open';
+      open.textContent = 'Abrir cena →';
+      open.addEventListener('click', () => openDetail(frame.id));
+      body.append(open);
       card.append(imageWrap, body);
       els.grid.append(card);
     });
@@ -588,12 +722,20 @@
   function renderSocial() {
     if (!els.social) return;
     const social = state.social || {};
-    const has = Boolean(social.hook || social.caption || social.cta);
+    const rows = [
+      [els.socialHook, social.hook],
+      [els.socialCaption, social.caption],
+      [els.socialCta, social.cta],
+    ];
+    let has = false;
+    for (const [element, value] of rows) {
+      if (!element) continue;
+      element.textContent = value || '';
+      const cell = element.parentElement;
+      if (cell) cell.hidden = !value;
+      if (value) has = true;
+    }
     els.social.hidden = !has;
-    if (!has) return;
-    els.socialHook.textContent = social.hook ? `Gancho: ${social.hook}` : '';
-    els.socialCaption.textContent = social.caption ? `Legenda: ${social.caption}` : '';
-    els.socialCta.textContent = social.cta ? `CTA: ${social.cta}` : '';
   }
 
   function renderAll() {
@@ -601,12 +743,14 @@
     els.empty.hidden = has;
     els.body.hidden = !has;
     els.publishBtn.disabled = !has;
-    els.autoBtn.disabled = !has;
+    syncForm();
     renderStyles();
     renderGrid();
     renderSocial();
+    updateAutoButtons();
     if (state.video) {
-      setStatus(`${state.video.name} · ${fmt(state.duration)} · ${state.frames.length} quadro(s) (~5 s cada)`);
+      const count = state.frames.length;
+      setStatus(`${state.video.name} · ${fmt(state.duration)} · ${count} ${count === 1 ? 'cena' : 'cenas'}`);
     }
   }
 
@@ -627,6 +771,7 @@
     renderStyles();
     await save();
     updateCost();
+    updateAutoButtons();
   }
 
   /* ---------------------------------------------------------
@@ -643,6 +788,8 @@
     [...els.kindTabs.querySelectorAll('button')].forEach((button) => {
       button.classList.toggle('is-active', button.dataset.kind === kind);
     });
+    if (els.copyFramePrompt)
+      els.copyFramePrompt.textContent = kind === 'styled' ? 'Copiar pedido de estilo' : 'Copiar pedido de sketch';
   }
 
   function openDetail(id) {
@@ -650,7 +797,7 @@
     if (!frame) return;
     state.selectedId = id;
     state.detailKind = activeKind(frame);
-    els.detailTitle.textContent = `Quadro ${String(frame.index).padStart(2, '0')} — ${frame.label}`;
+    els.detailTitle.textContent = `Cena ${String(frame.index).padStart(2, '0')} — ${frame.label}`;
     els.detailMeta.textContent = `${timeRange(frame)} · vídeo ${state.video ? state.video.name : ''}`;
     els.detailScript.value = frame.script || '';
     els.detailOnScreen.value = frame.onScreenText || '';
@@ -697,7 +844,7 @@
         /* o publish completo ainda pode ser usado */
       }
     }
-    toast('Quadro salvo.');
+    toast('Cena salva.');
   }
 
   async function uploadFrameFile(file) {
@@ -712,6 +859,7 @@
     frame.active = state.detailKind;
     await save();
     renderGrid();
+    updateAutoButtons();
     setDetailKind(state.detailKind);
     if (state.published?.projectId) {
       try {
@@ -729,17 +877,18 @@
         /* o publish completo ainda pode ser usado */
       }
     }
-    toast('Imagem do quadro salva.');
+    toast('Imagem da cena salva.');
   }
 
   async function deleteFrame() {
     const frame = currentFrame();
     if (!frame) return;
-    if (!window.confirm(`Excluir o quadro ${frame.index}?`)) return;
+    if (!window.confirm(`Excluir a cena ${frame.index}?`)) return;
     state.frames = state.frames.filter((item) => item.id !== frame.id);
     state.frames.forEach((item, index) => {
       item.index = index + 1;
     });
+    state.settings.shots = state.frames.length || 1;
     closeDetail();
     await save();
     renderAll();
@@ -792,6 +941,18 @@
     for (const style of state.styles) {
       styles.push({ id: style.id, name: style.name, data: await toDataUrl(style.data) });
     }
+    const preset = presetFor(state.settings.preset);
+    const cadence =
+      state.frames.length && state.duration
+        ? Math.max(1, Math.round(state.duration / state.frames.length))
+        : Number(state.settings.cadence) || 5;
+    const settings = {
+      ...state.settings,
+      preset: PRESETS[state.settings.preset] ? state.settings.preset : 'shorts',
+      aspect: state.settings.aspect || preset.aspect,
+      shots: state.frames.length || state.settings.shots,
+      cadence,
+    };
     const response = await fetch('/api/storyboard/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -801,11 +962,11 @@
         prompt: state.settings.direction || '',
         social: {
           ...state.social,
-          format: state.settings.aspect || '9:16',
-          cadence: 5,
-          platforms: ['Reels', 'TikTok', 'Instagram'],
+          format: settings.aspect,
+          cadence,
+          platforms: [preset.platform || 'YouTube'],
         },
-        settings: state.settings,
+        settings,
         styles,
         frames,
       }),
@@ -857,9 +1018,21 @@
       name: style.name,
       data: style.image?.url || '',
     }));
+    const incoming = brief.settings && typeof brief.settings === 'object' ? brief.settings : {};
+    state.settings = { ...state.settings, ...incoming };
+    if (!PRESETS[state.settings.preset])
+      state.settings.preset = state.settings.aspect === '16:9' ? 'longo' : 'shorts';
+    if (!['9:16', '16:9', '1:1'].includes(state.settings.aspect))
+      state.settings.aspect = ['9:16', '16:9', '1:1'].includes(brief.social?.format)
+        ? brief.social.format
+        : presetFor(state.settings.preset).aspect;
+    state.settings.shots = state.frames.length || state.settings.shots;
     await save();
     renderAll();
-    setStatus(`Storyboard atualizado · ${state.frames.length} quadros (~5 s cada).`);
+    syncForm();
+    setStatus(
+      `Storyboard atualizado · ${state.frames.length} ${state.frames.length === 1 ? 'cena' : 'cenas'}.`,
+    );
   }
 
   async function copyMcp() {
@@ -886,10 +1059,11 @@
       state.openai = null;
     }
     const configured = Boolean(state.openai?.configured);
-    els.keyPill.textContent = configured ? 'chave ok' : 'sem chave';
+    els.keyPill.textContent = configured ? 'IA ligada' : 'IA desligada';
+    els.keyPill.classList.toggle('is-on', configured);
     els.autoStatus.textContent = configured
-      ? 'Agente social: 1 quadro a cada ~5 s. Ao subir o vídeo, ele gera o roteiro; sketches/estilo ficam a um clique.'
-      : 'Sem chave: o app prepara os frames e o chat/MCP (Claude, GPT, Gemini) monta o roteiro de 5 em 5 s.';
+      ? 'IA pronta. Gere o roteiro, revise as cenas e depois gere as imagens.'
+      : 'Sem chave da OpenAI. Escreva as cenas à mão ou use o chat em Mais opções.';
     updateAutoButtons();
   }
 
@@ -900,14 +1074,18 @@
       if (!button) return;
       button.disabled = !ready || !key;
     });
+    if (els.styleApplyBtn)
+      els.styleApplyBtn.hidden = !(
+        state.styles.length && state.frames.some((frame) => frame.sketch || frame.styled)
+      );
   }
 
   async function updateCost() {
     try {
-      const count = state.settings.shots || cadenceFor(state.duration);
+      const count = state.frames.length || state.settings.shots || 4;
       const response = await fetch(`/api/storyboard/cost?frames=${count}&quality=${state.openai?.quality || 'low'}`);
       const data = await response.json();
-      const text = `Estimativa: ~US$ ${data.total} (${data.frames} quadros de ~5 s: sketch + estilo, qualidade ${data.quality}). O roteiro custa centavos.`;
+      const text = `Imagens: estimativa de ~US$ ${data.total} para ${data.frames} ${data.frames === 1 ? 'cena' : 'cenas'} (sketch + estilo, qualidade ${data.quality}).`;
       if (els.cost) els.cost.textContent = text;
       if (els.settingsCost) els.settingsCost.textContent = text;
     } catch {
@@ -923,10 +1101,9 @@
     els.planModel.value = state.openai?.planModel || 'gpt-4o-mini';
     els.imageModel.value = state.openai?.imageModel || 'gpt-image-2';
     els.quality.value = state.openai?.quality || 'low';
-    els.settingsFrames.value = String(state.openai?.frames || state.settings.shots || cadenceFor(state.duration));
     els.keyStatus.textContent = state.openai?.configured
       ? 'Chave configurada neste PC. A chave não é exibida de volta.'
-      : 'Nenhuma chave configurada. O modo automático fica desligado.';
+      : 'Nenhuma chave configurada. A geração automática fica desligada.';
     els.keyStatus.className = `sb-key-status${state.openai?.configured ? ' is-ok' : ''}`;
     updateCost();
     els.settingsModal.hidden = false;
@@ -939,8 +1116,8 @@
       planModel: els.planModel.value.trim() || 'gpt-4o-mini',
       imageModel: els.imageModel.value.trim() || 'gpt-image-2',
       quality: els.quality.value,
-      frames: clamp(Number(els.settingsFrames.value) || cadenceFor(state.duration), 1, 30),
-      size: state.settings.aspect === '16:9' ? '1536x1024' : state.settings.aspect === '1:1' ? '1024x1024' : '1024x1536',
+      frames: clamp(Number(state.settings.shots) || 4, 1, 30),
+      size: sizeForAspect(),
     };
     const key = els.key.value.trim();
     if (key) openai.apiKey = key;
@@ -955,6 +1132,7 @@
     els.key.value = '';
     els.keyStatus.textContent = 'Configurações salvas.';
     els.keyStatus.className = 'sb-key-status is-ok';
+    await loadSettings();
     updateAutoButtons();
     updateCost();
     return true;
@@ -980,42 +1158,88 @@
   }
 
   async function ensurePublished() {
-    if (state.published?.projectId) return state.published;
+    // Republica sempre para levar formato, direção e estilo atuais à geração.
     return publishStoryboard(true);
   }
 
+  async function callAuto(kind) {
+    if (!state.published?.projectId) throw new Error('Publique o storyboard primeiro.');
+    const labels = {
+      plan: 'Analisando o vídeo e escrevendo o roteiro…',
+      sketches: 'Desenhando as cenas…',
+      style: 'Aplicando o estilo…',
+    };
+    setStatus(labels[kind] || 'Gerando…');
+    const count = state.frames.length || clamp(Number(state.settings.shots) || 4, 1, 30);
+    const response = await fetch(`/api/storyboard/auto/${kind}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: state.published.projectId,
+        count,
+        size: sizeForAspect(),
+        quality: state.openai?.quality,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }
+
+  function requireAi() {
+    if (state.openai?.configured) return true;
+    openSettings();
+    toast('Configure a chave da OpenAI para gerar com IA.', true);
+    return false;
+  }
+
   async function autoStep(kind) {
-    if (state.busy) return;
-    if (!state.openai?.configured) {
-      openSettings();
-      toast('Configure a chave OpenAI para o modo automático.', true);
-      return;
-    }
+    if (state.busy || !requireAi()) return;
     if (!state.frames.length) {
-      toast('Extraia os takes primeiro.', true);
+      toast('Escolha um vídeo primeiro.', true);
       return;
     }
     state.busy = true;
     updateAutoButtons();
-    const labels = { plan: 'Analisando o vídeo e escrevendo o roteiro (1 quadro a cada ~5 s)…', sketches: 'Desenhando os sketches…', style: 'Aplicando o estilo…' };
-    setStatus(labels[kind] || 'Gerando…');
     try {
-      const published = await ensurePublished();
-      if (!published?.projectId) throw new Error('Publique o storyboard primeiro.');
-      const response = await fetch(`/api/storyboard/auto/${kind}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: published.projectId,
-          count: clamp(Number(state.settings.shots) || cadenceFor(state.duration), 1, 30),
-          size: state.openai?.size,
-          quality: state.openai?.quality,
-        }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      await ensurePublished();
+      await callAuto(kind);
       await refreshFromServer();
-      toast(kind === 'plan' ? 'Roteiro social gerado. Revise os quadros.' : kind === 'sketches' ? 'Sketches gerados.' : 'Estilo aplicado.');
+      toast(
+        kind === 'plan'
+          ? 'Roteiro gerado. Revise as cenas e depois gere as imagens.'
+          : kind === 'sketches'
+            ? 'Imagens das cenas geradas.'
+            : 'Estilo aplicado às cenas.',
+      );
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.busy = false;
+      updateAutoButtons();
+    }
+  }
+
+  async function generateImages() {
+    if (state.busy || !requireAi()) return;
+    if (!state.frames.length) {
+      toast('Escolha um vídeo primeiro.', true);
+      return;
+    }
+    if (!hasPlanContent()) {
+      toast('Gere o roteiro primeiro. Assim as imagens seguem a história.', true);
+      return;
+    }
+    const cost = els.cost ? els.cost.textContent : '';
+    if (!window.confirm(`Gerar as imagens das cenas agora?\n\n${cost}`)) return;
+    state.busy = true;
+    updateAutoButtons();
+    try {
+      await ensurePublished();
+      await callAuto('sketches');
+      if (state.styles.length) await callAuto('style');
+      await refreshFromServer();
+      toast('Imagens geradas. Revise as cenas e baixe a folha.');
     } catch (error) {
       toast(error.message, true);
     } finally {
@@ -1025,35 +1249,22 @@
   }
 
   async function autoAll() {
-    if (state.busy) return;
-    if (!state.openai?.configured) {
-      openSettings();
-      toast('Configure a chave OpenAI para o modo automático.', true);
+    if (state.busy || !requireAi()) return;
+    if (!state.frames.length) {
+      toast('Escolha um vídeo primeiro.', true);
       return;
     }
     const cost = els.cost ? els.cost.textContent : '';
-    if (!window.confirm(`Gerar o storyboard automático agora?\n\n${cost}`)) return;
+    if (!window.confirm(`Gerar o storyboard completo agora?\n\n${cost}`)) return;
     state.busy = true;
     updateAutoButtons();
     try {
-      await publishStoryboard(true);
-      for (const kind of ['plan', 'sketches', ...(state.styles.length ? ['style'] : [])]) {
-        setStatus(kind === 'plan' ? 'Plano…' : kind === 'sketches' ? 'Sketches…' : 'Estilo…');
-        const response = await fetch(`/api/storyboard/auto/${kind}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            projectId: state.published.projectId,
-            count: clamp(Number(state.settings.shots) || cadenceFor(state.duration), 1, 30),
-            size: state.openai?.size,
-            quality: state.openai?.quality,
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      }
+      await ensurePublished();
+      await callAuto('plan');
+      await callAuto('sketches');
+      if (state.styles.length) await callAuto('style');
       await refreshFromServer();
-      toast('Storyboard automático pronto.');
+      toast('Storyboard pronto.');
     } catch (error) {
       toast(error.message, true);
     } finally {
@@ -1083,12 +1294,14 @@
     if (!state.frames.length) return;
     setStatus('Montando a folha…');
     const images = await Promise.all(state.frames.map((frame) => loadImage(activeImage(frame))));
-    const columns = 2;
+    const aspect = state.settings.aspect || '9:16';
+    const columns = aspect === '9:16' ? 4 : aspect === '1:1' ? 3 : 2;
+    const ratio = aspect === '9:16' ? 16 / 9 : aspect === '1:1' ? 1 : 9 / 16;
     const margin = 48;
     const gap = 24;
     const width = 1600;
-    const cellW = Math.floor((width - margin * 2 - gap) / columns);
-    const cellH = Math.round(cellW * 0.62);
+    const cellW = Math.floor((width - margin * 2 - gap * (columns - 1)) / columns);
+    const cellH = Math.round(cellW * ratio);
     const labelH = 66;
     const rows = Math.ceil(state.frames.length / columns);
     const headerH = 110;
@@ -1104,7 +1317,7 @@
     ctx.fillText('Storyboard', margin, margin + 6);
     ctx.fillStyle = '#847A6E';
     ctx.font = '400 20px Inter, system-ui, sans-serif';
-    ctx.fillText(`${state.video?.name || 'vídeo'} · ${state.frames.length} quadros`, margin, margin + 44);
+    ctx.fillText(`${state.video?.name || 'vídeo'} · ${state.frames.length} cenas`, margin, margin + 44);
     const startY = margin + headerH;
     state.frames.forEach((frame, index) => {
       const column = index % columns;
@@ -1190,6 +1403,10 @@
       if (file) await openVideoFile(file);
     });
 
+    for (const button of els.presets) {
+      button.addEventListener('click', () => applyPreset(button.dataset.preset));
+    }
+
     els.styleBtn.addEventListener('click', () => els.styleInput.click());
     els.styleInput.addEventListener('change', async (event) => {
       const files = Array.from(event.target.files || []);
@@ -1198,14 +1415,17 @@
     });
 
     els.shots.addEventListener('change', async () => {
-      state.settings.shots = clamp(Number(els.shots.value) || cadenceFor(state.duration), 1, 30);
-      els.shots.value = String(state.settings.shots);
-      await save();
-      updateCost();
+      const ok = await changeSceneCount(els.shots.value);
+      if (!ok) {
+        els.shots.value = String(state.frames.length || state.settings.shots || 1);
+        return;
+      }
+      syncForm();
     });
     els.aspect.addEventListener('change', async () => {
       state.settings.aspect = els.aspect.value;
       await save();
+      updateCost();
     });
     els.direction.addEventListener('change', async () => {
       state.settings.direction = els.direction.value.trim();
@@ -1215,11 +1435,12 @@
     els.sampleBtn.addEventListener('click', async () => {
       if (!state.videoFile) return;
       if (state.frames.length && !window.confirm('Regerar os frames reais substitui os quadros atuais. Continuar?')) return;
-      state.frames = await sampleFrames(state.settings.shots);
+      state.frames = await sampleFrames(Math.max(1, state.frames.length || state.settings.shots));
+      state.settings.shots = state.frames.length;
       state.published = null;
       await save();
       renderAll();
-      updateAutoButtons();
+      updateCost();
     });
 
     els.publishBtn.addEventListener('click', async () => {
@@ -1259,7 +1480,7 @@
     els.planBtn.addEventListener('click', () => autoStep('plan'));
     els.sketchBtn.addEventListener('click', () => autoStep('sketches'));
     els.styleApplyBtn.addEventListener('click', () => autoStep('style'));
-    els.autoBtn.addEventListener('click', autoAll);
+    els.autoBtn.addEventListener('click', generateImages);
 
     els.kindTabs.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-kind]');
@@ -1311,6 +1532,9 @@
     refreshFromServer,
     autoStep,
     autoAll,
+    generateImages,
+    applyPreset,
+    PRESETS,
     downloadSheet,
     openSettings,
     saveOpenAISettings,

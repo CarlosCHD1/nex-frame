@@ -31,6 +31,16 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+// Contexto de cada modelo de vídeo do Storyboard. O app envia settings.preset.
+const PRESET_GUIDES = {
+  shorts: 'Modelo: YouTube Shorts (vertical). Gancho nos primeiros segundos, uma ideia por cena, ritmo rapido, texto curto na tela e chamada final clara.',
+  longo: 'Modelo: video longo no YouTube. Abertura forte que promete o valor do video, secoes/blocos claros, progressao com retencao e chamada final.',
+  tutorial: 'Modelo: tutorial passo a passo. Prometa o resultado, numere as etapas, mostre antes/depois e resuma no fim.',
+  review: 'Modelo: review de produto. Apresente o produto, mostre detalhes e provas, pontos fortes e ressalvas e recomendacao final.',
+  podcast: 'Modelo: podcast/entrevista. Pergunta central, blocos de conversa, melhores falas e o ponto principal no fim.',
+  vlog: 'Modelo: vlog. Linha do tempo do dia, momentos espontaneos, cortes de ritmo e chamada para acompanhar.',
+};
+
 function safeId(value) {
   const clean = String(value || '')
     .normalize('NFD')
@@ -464,8 +474,21 @@ async function imageFile(asset) {
   return new Blob([buffer], { type: imageMime(buffer) });
 }
 
-function aspectSize(video, requested) {
+function targetAspect(brief) {
+  const aspect = brief?.settings?.aspect || brief?.social?.format;
+  if (['9:16', '16:9', '1:1'].includes(aspect)) return aspect;
+  return Number(brief?.video?.height) >= Number(brief?.video?.width) ? '9:16' : '16:9';
+}
+
+function aspectLabel(aspect) {
+  return aspect === '9:16' ? 'vertical 9:16' : aspect === '1:1' ? 'quadrado 1:1' : 'horizontal 16:9';
+}
+
+function aspectSize(video, requested, aspect = '') {
   if (requested && /^\d+x\d+$/.test(requested)) return requested;
+  if (aspect === '9:16') return '1024x1536';
+  if (aspect === '1:1') return '1024x1024';
+  if (aspect === '16:9') return '1536x1024';
   if (Number(video?.height) > Number(video?.width)) return '1024x1536';
   return '1536x1024';
 }
@@ -474,19 +497,25 @@ async function planStoryboard(brief, count) {
   const settings = await readSettings();
   const frames = (brief.frames || []).slice(0, MAX_FRAMES);
   const duration = Number(brief.video?.duration) || 0;
-  const vertical = Number(brief.video?.height) >= Number(brief.video?.width);
+  const aspect = targetAspect(brief);
+  const presetKey = PRESET_GUIDES[brief.settings?.preset]
+    ? brief.settings.preset
+    : aspect === '9:16'
+      ? 'shorts'
+      : 'longo';
   const content = [
     {
       type: 'text',
       text: [
-        'Voce e um roteirista e diretor de storyboard para conteudo social (Reels, TikTok, Instagram).',
-        'Analise o contexto do video real, frame a frame, e escreva o roteiro do storyboard.',
-        `O video tem ${duration}s, ${brief.video?.width || 0}x${brief.video?.height || 0}; formato alvo ${vertical ? 'vertical 9:16' : '16:9'}.`,
+        'Voce e roteirista e diretor de storyboard para YouTube (Shorts, videos longos, tutoriais, reviews, podcasts e vlogs).',
+        'Analise o contexto do video real, cena a cena, e escreva o roteiro do storyboard.',
+        `O video tem ${duration}s, ${brief.video?.width || 0}x${brief.video?.height || 0}; formato alvo ${aspectLabel(aspect)}.`,
+        PRESET_GUIDES[presetKey],
         brief.prompt ? `Pedido/direcao do usuario: ${brief.prompt}` : '',
-        `Crie ${count} quadros, um a cada ~${CADENCE_SECONDS}s, cobrindo o video inteiro em ordem.`,
-        'Para cada quadro devolva: index (1..N), start (segundos), end (segundos), label (curto), visual (enquadramento/acao), script (o que e dito ou narrado nesse trecho), onScreenText (texto curto na tela), prompt (prompt em ingles para gerar o sketch a lapis/P&B, sem texto, fiel ao frame real) e note (direcao de cena).',
-        'Regras de social: gancho nos primeiros 3 segundos; ritmo de Reels/TikTok, sem barriga; um corte/quadro a cada ~5s; texto na tela curto e legivel; ultimo quadro com CTA; nao invente fatos que nao estejam no video; preserve o contexto.',
-        'Devolva tambem hook (frase de abertura), caption (legenda do post) e cta (chamada final).',
+        `Crie ${count} quadros cobrindo o video inteiro em ordem. Mantenha os tempos start/end das cenas reais fornecidas: nao redivida o video.`,
+        'Para cada quadro devolva: index (1..N), start (segundos), end (segundos), label (curto), visual (enquadramento/acao), script (o que e dito ou narrado nessa cena), onScreenText (texto curto na tela), prompt (prompt em ingles para gerar o sketch a lapis/P&B, sem texto, fiel a cena real) e note (direcao de cena).',
+        'Regras gerais: cada cena tem um papel claro (contexto, desenvolvimento, virada, prova ou chamada); o primeiro quadro prende a atencao; o ultimo fecha com a chamada; texto na tela curto e legivel; nao invente fatos que nao estejam no video; preserve o contexto.',
+        'Devolva tambem hook (abertura ou titulo do video), caption (descricao curta) e cta (chamada final).',
         'Responda somente com JSON valido: {"frames":[{"index":1,"start":0,"end":5,"label":"...","visual":"...","script":"...","onScreenText":"...","prompt":"..."}],"hook":"...","caption":"...","cta":"..."}.',
       ].filter(Boolean).join('\n'),
     },
@@ -496,7 +525,7 @@ async function planStoryboard(brief, count) {
     const buffer = await readFile(frame.real.path);
     content.push({
       type: 'text',
-      text: `Frame real ${frame.index} em ${frame.start || 0}s:`,
+      text: `Cena real ${frame.index} em ${frame.start || 0}s–${frame.end || 0}s:`,
     });
     content.push({
       type: 'image_url',
@@ -565,7 +594,8 @@ async function editImage(settings, prompt, assets, options = {}) {
 }
 
 function sketchPrompt(frame, brief) {
-  const size = Number(brief.video?.height) >= Number(brief.video?.width) ? 'vertical 9:16' : 'horizontal 16:9';
+  const aspect = targetAspect(brief);
+  const size = aspect === '1:1' ? 'square 1:1' : aspectLabel(aspect);
   return [
     'Rough pencil storyboard sketch, black and white, loose confident lines, light cross-hatching, clean white paper, no text, no captions, no color, no logos.',
     `Frame ${frame.index}: ${frame.prompt || frame.label}.`,
@@ -595,7 +625,7 @@ export async function autoSketches(projectId, input = {}) {
     if (!frame.real?.path) continue;
     const prompt = sketchPrompt(frame, brief);
     const dataUrl = await editImage(settings, prompt, [frame.real], {
-      size: aspectSize(brief.video, input.size),
+      size: aspectSize(brief.video, input.size, targetAspect(brief)),
     });
     const saved = await saveAsset(storyboardDir(projectId), path.join('sketch', `${String(frame.index).padStart(2, '0')}-${frame.id}.png`), dataUrl);
     frame.sketch = assetRecord(projectId, saved);
@@ -619,7 +649,7 @@ export async function autoStyle(projectId, input = {}) {
     if (!source?.path) continue;
     const assets = [source, ...styles.map((style) => style.image)];
     const dataUrl = await editImage(settings, stylePrompt(frame, brief, styles.length > 0), assets, {
-      size: aspectSize(brief.video, input.size),
+      size: aspectSize(brief.video, input.size, targetAspect(brief)),
     });
     const saved = await saveAsset(storyboardDir(projectId), path.join('styled', `${String(frame.index).padStart(2, '0')}-${frame.id}.png`), dataUrl);
     frame.styled = assetRecord(projectId, saved);
@@ -640,6 +670,6 @@ export function storyboardCost(frames, quality = 'low') {
     total: Number((count * perImage * 2).toFixed(3)),
     quality,
     cadence: CADENCE_SECONDS,
-    note: `Estimativa em USD para ${count} quadros (1 a cada ~${CADENCE_SECONDS}s). Confirme no painel da OpenAI; o plano custa centavos.`,
+    note: `Estimativa em USD para ${count} cenas (sketch + estilo). Confirme no painel da OpenAI; o plano custa centavos.`,
   };
 }
