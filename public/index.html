@@ -10,7 +10,6 @@
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#F6F3ED">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="storyboard.css">
   <link rel="stylesheet" href="curador.css">
 </head>
 <body>
@@ -68,7 +67,6 @@
   </a>
   <nav class="view-tabs" aria-label="Seções do Nex-Frame">
     <button class="view-tab is-active" id="frameTab" type="button">Frame</button>
-    <button class="view-tab" id="storyboardTab" type="button">Storyboard</button>
     <button class="view-tab" id="curadorTab" type="button">Curador</button>
   </nav>
   <div id="czHead" hidden>
@@ -381,124 +379,6 @@
 
 <footer class="app-foot">Nex-Frame · Seus vídeos, frames e feedbacks ficam só neste computador.</footer>
 </div>
-
-<section class="sb" id="storyboardView" hidden>
-  <header class="sb-head">
-    <div class="sb-title">
-      <h2>Storyboard</h2>
-      <p>Do vídeo à folha de cenas: roteiro, imagens e tempo em um só lugar.</p>
-    </div>
-    <div class="sb-head-actions">
-      <button class="btn btn-quiet" id="sbVideoBtn" type="button">
-        <svg class="icon"><use href="#i-folder"/></svg> Escolher vídeo
-      </button>
-      <button class="btn btn-quiet" id="sbSettingsBtn" type="button">
-        <svg class="icon"><use href="#i-spark"/></svg> Configurar IA
-      </button>
-    </div>
-  </header>
-
-  <div class="sb-empty" id="sbEmpty">
-    <span class="pe-illustration"><svg class="icon"><use href="#i-film"/></svg></span>
-    <h3>Comece pelo seu vídeo</h3>
-    <p>Escolha um vídeo e monte uma folha de cenas com roteiro, tempo e imagens. Funciona para YouTube Shorts, vídeos longos, tutoriais, reviews, podcasts e vlogs.</p>
-    <button class="btn btn-primary" id="sbChooseBtn" type="button">Escolher vídeo</button>
-  </div>
-
-  <div class="sb-body" id="sbBody" hidden>
-    <section class="sb-plan" aria-label="Plano do storyboard">
-      <p class="sb-status" id="sbStatus"></p>
-
-      <div class="sb-plan-line">
-        <span class="sb-label">Tipo de vídeo</span>
-        <div class="sb-presets" id="sbPresets" role="group" aria-label="Tipo de vídeo">
-          <button type="button" data-preset="shorts">Shorts</button>
-          <button type="button" data-preset="longo">Vídeo longo</button>
-          <button type="button" data-preset="tutorial">Tutorial</button>
-          <button type="button" data-preset="review">Review</button>
-          <button type="button" data-preset="podcast">Podcast</button>
-          <button type="button" data-preset="vlog">Vlog</button>
-        </div>
-        <p class="sb-hint" id="sbPresetHint"></p>
-      </div>
-
-      <div class="sb-controls">
-        <label class="sb-control">Formato
-          <select id="sbAspect">
-            <option value="9:16">Vertical · 9:16</option>
-            <option value="16:9">Horizontal · 16:9</option>
-            <option value="1:1">Quadrado · 1:1</option>
-          </select>
-        </label>
-        <label class="sb-control">Cenas
-          <input id="sbShots" type="number" min="1" max="30" step="1" value="4">
-        </label>
-        <div class="sb-control sb-control-style">
-          <span class="sb-control-title">Estilo visual <em>opcional</em></span>
-          <div class="sb-style-line">
-            <div class="sb-styles" id="sbStyles"></div>
-            <button class="sb-style-add" id="sbStyleBtn" type="button" title="Adicionar referência de estilo">
-              <svg class="icon"><use href="#i-upload"/></svg> Referência
-            </button>
-            <input id="sbStyleInput" type="file" accept="image/*" multiple hidden>
-            <button class="sb-mini" id="sbStyleApplyBtn" type="button" hidden>Aplicar estilo</button>
-          </div>
-        </div>
-      </div>
-
-      <label class="sb-direction">Direção <em>opcional</em>
-        <textarea id="sbDirection" rows="2" placeholder="Ex.: falar com quem está começando; tom leve; mostrar o resultado primeiro."></textarea>
-      </label>
-
-      <div class="sb-actions">
-        <button class="btn btn-primary" id="sbPlanBtn" type="button">
-          <svg class="icon"><use href="#i-spark"/></svg> Gerar roteiro
-        </button>
-        <button class="btn btn-outline" id="sbAutoBtn" type="button">
-          <svg class="icon"><use href="#i-image"/></svg> Gerar imagens
-        </button>
-        <button class="btn btn-quiet" id="sbSheetBtn" type="button">
-          <svg class="icon"><use href="#i-download"/></svg> Baixar folha
-        </button>
-        <details class="sb-more">
-          <summary>Mais opções</summary>
-          <div class="sb-more-body">
-            <p>Sem chave de IA: publique o storyboard e use o conector MCP do chat, ou copie o pedido de cada cena dentro dela.</p>
-            <div class="sb-more-actions">
-              <button class="btn btn-quiet btn-sm" id="sbSketchBtn" type="button">Só os sketches</button>
-              <button class="btn btn-quiet btn-sm" id="sbSampleBtn" type="button">Regerar cenas reais</button>
-              <button class="btn btn-quiet btn-sm" id="sbPublishBtn" type="button" disabled>Publicar para IA</button>
-              <button class="btn btn-quiet btn-sm" id="sbMcpBtn" type="button">Copiar conexão MCP</button>
-              <button class="btn btn-quiet btn-sm" id="sbRefreshBtn" type="button">Atualizar do MCP</button>
-            </div>
-          </div>
-        </details>
-      </div>
-
-      <div class="sb-status-line">
-        <span class="sb-key-pill" id="sbKeyPill">sem chave</span>
-        <p class="sb-auto-status" id="sbAutoStatus">Configure a chave OpenAI para gerar direto no app.</p>
-      </div>
-      <p class="sb-cost" id="sbCost"></p>
-    </section>
-
-    <section class="sb-script" id="sbSocial" hidden>
-      <h3>Roteiro do vídeo</h3>
-      <div class="sb-script-grid">
-        <div><span>Abertura</span><p id="sbSocialHook"></p></div>
-        <div><span>Descrição</span><p id="sbSocialCaption"></p></div>
-        <div><span>CTA final</span><p id="sbSocialCta"></p></div>
-      </div>
-    </section>
-
-    <h3 class="sb-scenes-title">Cenas</h3>
-    <div class="sb-grid" id="sbGrid"></div>
-  </div>
-
-  <input id="sbVideoInput" type="file" accept="video/*" hidden>
-  <video id="sbVideo" hidden playsinline preload="metadata"></video>
-  <canvas id="sbCanvas" hidden></canvas>
-</section>
 
 <section class="cz" id="curadorView" hidden>
   <div class="cz-empty" id="czEmpty" hidden>
@@ -819,93 +699,12 @@
   </div>
 </div>
 
-<div class="modal" id="sbSettingsModal" hidden>
-  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="sbSettingsTitle">
-    <span class="modal-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
-    <h3 id="sbSettingsTitle">Inteligência artificial</h3>
-    <p class="modal-sub">Use sua chave da OpenAI para gerar o roteiro e as imagens aqui no app. A chave fica somente neste PC, em <code>settings.json</code>.</p>
-    <label class="sb-field">Chave da API
-      <input id="sbKey" type="password" autocomplete="off" placeholder="sk-...">
-    </label>
-    <p class="sb-key-status" id="sbKeyStatus">carregando…</p>
-    <details class="sb-advanced">
-      <summary>Opções avançadas</summary>
-      <label class="sb-field">Endereço da API
-        <input id="sbBaseUrl" type="text">
-      </label>
-      <div class="sb-two">
-        <label class="sb-field">Modelo do roteiro
-          <input id="sbPlanModel" type="text">
-        </label>
-        <label class="sb-field">Modelo das imagens
-          <input id="sbImageModel" type="text">
-        </label>
-      </div>
-      <label class="sb-field">Qualidade das imagens
-        <select id="sbQuality">
-          <option value="low">Baixa (mais econômica)</option>
-          <option value="medium">Média</option>
-          <option value="high">Alta</option>
-        </select>
-      </label>
-    </details>
-    <p class="sb-cost" id="sbSettingsCost"></p>
-    <div class="modal-actions">
-      <button class="btn btn-quiet" id="sbCloseSettings" type="button">Fechar</button>
-      <button class="btn btn-outline" id="sbTestKey" type="button">Testar</button>
-      <button class="btn btn-primary" id="sbSaveSettings" type="button">Salvar</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal" id="sbDetailModal" hidden>
-  <div class="modal-card modal-card--sb-detail" role="dialog" aria-modal="true" aria-labelledby="sbDetailTitle">
-    <span class="modal-icon"><svg class="icon"><use href="#i-pen"/></svg></span>
-    <h3 id="sbDetailTitle">Cena</h3>
-    <p class="modal-sub" id="sbDetailMeta"></p>
-    <div class="sb-detail">
-      <div class="sb-detail-image">
-        <img id="sbDetailImage" alt="Cena do storyboard">
-      </div>
-      <div class="sb-detail-form">
-        <div class="sb-kind-tabs" id="sbKindTabs">
-          <button type="button" data-kind="real">Real</button>
-          <button type="button" data-kind="sketch">Sketch</button>
-          <button type="button" data-kind="styled">Estilo</button>
-        </div>
-        <label class="sb-field">Roteiro / fala
-          <textarea id="sbDetailScript" rows="3" placeholder="O que é dito ou narrado nesta cena."></textarea>
-        </label>
-        <label class="sb-field">Texto na tela
-          <textarea id="sbDetailOnScreen" rows="2" placeholder="Texto curto que aparece na tela."></textarea>
-        </label>
-        <label class="sb-field">Prompt visual
-          <textarea id="sbDetailPrompt" rows="3" placeholder="Descrição visual, enquadramento, ação..."></textarea>
-        </label>
-        <label class="sb-field">Observação
-          <textarea id="sbDetailNote" rows="2" placeholder="O que você quer mudar ou manter nesta cena?"></textarea>
-        </label>
-        <div class="sb-detail-actions">
-          <button class="btn btn-outline btn-sm" id="sbCopyFramePrompt" type="button">Copiar pedido</button>
-          <button class="btn btn-quiet btn-sm" id="sbUploadFrame" type="button">Subir imagem</button>
-          <button class="btn btn-quiet btn-sm sb-danger" id="sbDeleteFrame" type="button">Excluir</button>
-          <input id="sbFrameInput" type="file" accept="image/*" hidden>
-        </div>
-      </div>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-quiet" id="sbCloseDetail" type="button">Fechar</button>
-      <button class="btn btn-primary" id="sbSaveFrame" type="button">Salvar cena</button>
-    </div>
-  </div>
-</div>
-
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
 <input type="file" id="videoInput" accept="video/*" hidden>
 
 <script src="app.js" defer></script>
-<script src="storyboard.js" defer></script>
+<script src="nav.js" defer></script>
 <script src="curador.js" defer></script>
 </body>
 </html>

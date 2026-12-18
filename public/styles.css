@@ -2162,3 +2162,39 @@ a.btn { text-decoration: none; }
     transition-duration: .001ms !important;
   }
 }
+
+/* Abas de navegação (Frame / Curador). */
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 18px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .55);
+}
+
+.view-tab {
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view-tab:hover { color: var(--text, #2E2924); }
+
+.view-tab.is-active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 7px rgba(255, 77, 13, .24);
+}
+
+@media (max-width: 760px) {
+  .view-tabs { margin-left: 0; order: 3; width: 100%; justify-content: center; }
+}

@@ -3023,7 +3023,7 @@
     wire();
     const query = new URLSearchParams(location.search);
     if (query.has('czDir') || query.get('view') === 'curador' || location.hash === '#curador')
-      window.Storyboard?.setView('curador');
+      window.NexFrameViews?.setView('curador');
     else if (active()) onShow();
   }
 

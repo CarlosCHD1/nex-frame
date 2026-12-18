@@ -213,65 +213,6 @@ O ChatGPT só aceita conector remoto por HTTPS com OAuth. Isso exige um gateway 
 
 ---
 
-## Storyboard
-
-A aba **Storyboard**, ao lado de **Frame**, transforma o vídeo em uma folha de cenas com roteiro, tempo e imagens. Funciona para **YouTube Shorts, vídeos longos, tutoriais, reviews, podcasts e vlogs**.
-
-1. Escolha o vídeo. O app separa as **cenas reais**; a quantidade sugerida depende do tipo de vídeo e da duração, e pode ser mudada no campo **Cenas**.
-2. Escolha o **tipo de vídeo**. Cada modelo define o formato e o contexto do roteiro. Ajuste **Formato** (9:16, 16:9 ou 1:1), **Direção** e **Estilo visual** (1–3 imagens opcionais) se quiser.
-3. Clique em **Gerar roteiro** (com chave OpenAI) para receber abertura, descrição, CTA e o roteiro de cada cena: fala/narração, texto na tela e prompt visual. Sem chave, escreva cada cena à mão ou use o chat em **Mais opções**.
-4. Revise ou edite as cenas. Clique em uma cena para trocar real, sketch e estilo, escrever o roteiro ou subir uma imagem.
-5. Clique em **Gerar imagens**. A IA desenha os sketches e aplica o estilo quando houver referências. Em **Mais opções** ficam os sketches avulsos, a publicação para IA/MCP e o custo estimado.
-6. **Baixar folha** exporta um PNG com as cenas, tempos, roteiro e texto na tela.
-
-### Tipos de vídeo
-
-| Tipo | Formato | Foco do roteiro |
-|---|---|---|
-| Shorts | 9:16 | Gancho nos primeiros segundos, uma ideia por cena e chamada final. |
-| Vídeo longo | 16:9 | Abertura forte, seções claras e chamada no fim. |
-| Tutorial | 16:9 | Passo a passo numerado, do problema ao resultado. |
-| Review | 16:9 | Produto, pontos fortes, ressalvas e recomendação. |
-| Podcast | 16:9 | Pergunta central, blocos de conversa e melhores falas. |
-| Vlog | 16:9 | Linha do tempo do dia, momentos espontâneos e chamada. |
-
-### Automático (chave OpenAI)
-
-O modo automático roda no app e usa a **sua chave OpenAI**, guardada só neste PC em `settings.json` (fora do Git):
-
-1. **Gerar roteiro** usa `gpt-4o-mini` para ler as cenas reais, a direção e o tipo de vídeo, e escrever o roteiro. Custa centavos.
-2. **Gerar imagens** usa `gpt-image-2` para desenhar cada cena a lápis/P&B e, se houver imagens de estilo, reaplicar o estilo em cada sketch.
-
-O app mostra a estimativa de imagens antes de gerar (sketch + estilo por cena). A chave pode ser trocada ou removida em **Storyboard → Configurar IA**.
-
-### Chat/MCP (sem chave)
-
-Sem chave, o app não gera imagem: quem gera é o chat.
-
-- **Claude Code / Antigravity**: leem o Brief pelo MCP local, veem as cenas reais, escrevem o roteiro e adicionam as imagens nas cenas.
-- **ChatGPT / Gemini**: dentro de cada cena, copie o pedido, anexe a imagem real + as referências de estilo, gere no chat e suba a imagem no app.
-
-### Estilo e folha
-
-- As imagens de estilo valem para todas as cenas; cada cena guarda **real**, **sketch** e **estilo**.
-- A **folha** baixa um PNG com a grade das cenas, o tempo e o roteiro/texto na tela. A grade se adapta ao formato escolhido.
-
-### MCP do Storyboard
-
-No mesmo servidor MCP do editor:
-
-- `storyboard_list_projects`, `storyboard_get_brief` (inclui o modelo, o formato e o roteiro por cena)
-- `storyboard_set_plan` (script, onScreenText, visual, tempos, abertura/descrição/CTA), `storyboard_add_frame`, `storyboard_update_frame`
-- `storyboard_get_frame` (imagem + caminho + SHA-256), `storyboard_get_style`
-- `storyboard_auto_plan`, `storyboard_auto_sketches`, `storyboard_auto_style` (usam a chave configurada)
-- `storyboard_cost`
-
-### Limites
-
-O app não gera imagem de graça: ou usa a sua chave OpenAI, ou o chat gera no modo MCP/manual. ChatGPT/Gemini locais não conectam no MCP local; Claude/Antigravity sim. Imagens geradas precisam de revisão e direitos de uso; o storyboard é pré-visualização, não o vídeo final.
-
----
-
 ## Curador — o quadro que é uma pasta
 
 Use o **Curador** para dirigir uma edição, uma composição de vídeo, um criativo, um site ou um projeto livre. O quadro representa uma pasta local. A IA que executa o pedido precisa conseguir ler essa pasta.
@@ -434,9 +375,7 @@ No rodapé da janela existe **Baixar pacote completo (.zip)**. Ele cria uma past
 - Codecs fora do padrão (HEVC/H.265 em alguns casos, ProRes) podem não abrir no Chrome. Converta para MP4/H.264.
 - No celular em HTTP, o microfone do app não abre; use o microfone do teclado.
 - A pasta `exports` fica dentro da pasta `framefix`. Não mova o `Nex-Frame.cmd` para longe dela sem mover a pasta toda.
-- O **Storyboard automático** usa a sua chave OpenAI e cobra por imagem gerada; a estimativa aparece no app. Sem chave, use o chat/MCP.
 - **ChatGPT/Gemini locais** não conectam no MCP local; use **Claude/Antigravity** ou copie o pedido e suba a imagem. O conector remoto automático é a fase de nuvem.
-- As imagens do storyboard são **pré-visualização**; revise e confirme os direitos antes de usar no vídeo final.
 - A **referência em vídeo** é um trecho curto (até 30 s): o app armazena só o clipe, não o vídeo original. O modelo de vídeo precisa saber copiar os efeitos; o Nex-Frame entrega o caminho, o trecho e a observação.
 - O **trecho A–B** não recorta o vídeo: o app guarda o frame anotado, o intervalo A/B e três quadros do trecho (início, meio, fim). O corte e a substituição são feitos pela IA/editor que recebe o Brief.
 - O **áudio de referência** é gravado no projeto do navegador (IndexedDB) e copiado no pacote. Limite de 4 áudios por ponto e 30 MB por arquivo, para não estourar o espaço local.
@@ -452,20 +391,19 @@ framefix/
 ├── start.mjs             ← atalho amigável ao Defender (Node)
 ├── stop.mjs              ← para o servidor
 ├── bridge-core.mjs       ← Brief, MCP e render
-├── storyboard-core.mjs   ← Storyboard, MCP e OpenAI
+├── storyboard-core.mjs   ← legado: Storyboard (fora da interface desde 18/12/2026)
 ├── curador-core.mjs      ← Curador: pasta, quadro.json, importação e prompt
 ├── curador-media.mjs     ← Trechos, transcrição e catálogo de skills locais
 ├── mcp-server.mjs        ← MCP stdio (Claude/Antigravity)
 ├── bridge/               ← projetos publicados (fora do git)
-├── bridge/storyboards/   ← storyboards publicados (fora do git)
+├── bridge/storyboards/   ← storyboards legados (fora do git)
 ├── Quadros/              ← quadros do Curador (fora do git)
 ├── settings.json         ← chave OpenAI local (fora do git)
 ├── public/
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js
-│   ├── storyboard.js
-│   ├── storyboard.css
+│   ├── nav.js            ← abas Frame / Curador
 │   ├── curador.js        ← canvas, nós, fios e inspetor
 │   ├── curador.css
 │   ├── manifest.webmanifest

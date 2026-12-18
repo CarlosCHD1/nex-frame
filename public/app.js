@@ -5298,7 +5298,6 @@ footer{margin-top:24px;color:var(--muted);font-size:11px;text-align:center}
         return;
       }
 
-      if (document.body.classList.contains('view-storyboard')) return;
       if (document.body.classList.contains('view-curador')) return;
 
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !els.panelBody.hidden) {
