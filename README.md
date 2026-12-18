@@ -305,6 +305,7 @@ Para pedir duas alterações com referências diferentes, crie dois prompts na m
 | Seleção em lote | `Shift` com clique ou arrasto no fundo. Organize em linha ou coluna. `Ctrl+A` seleciona os cartões e `Ctrl+G` cria um tema. |
 | Editar | `T` adiciona texto. Dois cliques no texto editam o conteúdo; dois cliques no título renomeiam o cartão. O ponto colorido no cabeçalho abre a paleta de cores do cartão. O microfone do cabeçalho dita direto naquele cartão. O ícone de informações abre papel, tema e instruções para a IA. |
 | Ramificar | Arraste uma porta de qualquer lado do cartão até outro cartão, ou até uma porta do destino, para escolher por onde o fio sai e chega. Solte no vazio para oferecer cartões novos já ligados àquele lado. |
+| Referências | Selecione qualquer cartão e clique em **Referência** na barra de opções. Escolha um arquivo do PC (copiado para a pasta do quadro) ou cole um link da web. A referência fica ligada ao cartão com a relação **referência** e é exportada no prompt como material de consulta. |
 | Caneta e voz | `P` desenha, `E` apaga, `M` inicia ou termina um ditado. `Esc` volta à seleção. |
 | Captura | `C` captura um frame. `A` inicia e `B` conclui o trecho. Com o vídeo selecionado, as setas ajustam cerca de 1/30 s e `Shift` com seta ajusta 1 s. |
 | Salvar e corrigir | O salvamento é automático. `Ctrl+S` força a gravação, `Ctrl+Z` desfaz e `Ctrl+Shift+Z` refaz. O histórico é da sessão. |

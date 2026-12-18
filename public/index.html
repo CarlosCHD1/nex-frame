@@ -624,6 +624,28 @@
   </div>
 </div>
 
+<div class="modal" id="czRefModal" hidden>
+  <div class="modal-card modal-card--sm" role="dialog" aria-modal="true" aria-labelledby="czRefTitle">
+    <span class="modal-icon"><svg class="icon"><use href="#i-link"/></svg></span>
+    <h3 id="czRefTitle">Adicionar referência</h3>
+    <p class="modal-sub" id="czRefTarget"></p>
+    <div class="cz-ref-pc">
+      <button class="btn btn-outline" id="czRefFile" type="button">
+        <svg class="icon"><use href="#i-folder"/></svg> Escolher arquivo do PC
+      </button>
+      <p>Imagem, vídeo, áudio ou documento. O arquivo é copiado para a pasta do quadro.</p>
+    </div>
+    <div class="cz-ref-or"><span>ou</span></div>
+    <label class="cz-field">Link da web
+      <input id="czRefUrl" type="url" maxlength="2000" placeholder="https://..." autocomplete="off">
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-quiet" id="czRefCancel" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="czRefAddLink" type="button">Adicionar link</button>
+    </div>
+  </div>
+</div>
+
 <div class="lightbox" id="lightbox" hidden>
   <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Fechar">
     <svg class="icon"><use href="#i-x"/></svg>

@@ -29,6 +29,12 @@
     newCreate: el('NewCreate'),
     newRoot: el('NewRoot'),
     newModal: el('NewModal'),
+    refModal: el('RefModal'),
+    refTarget: el('RefTarget'),
+    refFile: el('RefFile'),
+    refUrl: el('RefUrl'),
+    refCancel: el('RefCancel'),
+    refAddLink: el('RefAddLink'),
   };
   const types = {
     nota: 'Texto',
@@ -93,7 +99,7 @@
     audio: [300, 112],
     documento: [240, 126],
   };
-  const state = { newDir: '', info: null, boards: [], inventory: [], voice: false, busy: false };
+  const state = { newDir: '', info: null, boards: [], inventory: [], voice: false, busy: false, refTarget: '' };
   const cssPx = (value) => value + 'px';
   const nodeById = (id) => board?.nodes.find((n) => n.id === id);
   const childrenOf = (id) => board.nodes.filter((n) => n.groupId === id);
@@ -1564,6 +1570,12 @@
       ).classList.toggle('active', n.bold);
     }
     addAction('link', 'Conectar a outro cartão', () => beginLink(n));
+    addAction(
+      'upload',
+      'Adicionar referência a este cartão (arquivo do PC ou link da web)',
+      () => openReference(n),
+      'Referência',
+    );
     addAction('info', 'Editar detalhes', () => inspect());
     addAction('trash', 'Remover do quadro', removeSelected);
     positionActions();
@@ -2245,6 +2257,101 @@
       await save();
     });
   }
+  function referenceUrl(value) {
+    let text = String(value || '').trim();
+    if (!text) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) text = 'https://' + text;
+    try {
+      const url = new URL(text);
+      if (!/^https?:$/i.test(url.protocol) || url.username || url.password) return '';
+      return url.href;
+    } catch {
+      return '';
+    }
+  }
+  function openReference(n) {
+    const live = nodeById(n?.id);
+    if (!live) return;
+    closePanels();
+    state.refTarget = live.id;
+    els.refTarget.textContent = `A referência fica ligada a "${live.title}" e entra no prompt como material de consulta.`;
+    els.refUrl.value = '';
+    els.refModal.hidden = false;
+    setTimeout(() => els.refUrl.focus(), 30);
+  }
+  function closeReference() {
+    state.refTarget = '';
+    els.refModal.hidden = true;
+  }
+  function placeReferences(files, target) {
+    const live = nodeById(target.id);
+    if (!live || !files.length) return [];
+    checkpoint();
+    const linked = [];
+    for (const file of files) {
+      if (board.nodes.length >= 800 || board.edges.length >= 1200) {
+        toast('Limite de cartões ou ligações atingido.');
+        break;
+      }
+      const asset = fileNode(file, beside(live, file.kind));
+      connect(asset, live, 'referência');
+      linked.push(asset);
+    }
+    if (!linked.length) return [];
+    refresh();
+    select(live);
+    reveal(linked.at(-1), live);
+    changed();
+    return linked;
+  }
+  function referenceFromPc(targetId) {
+    return task(async () => {
+      if (!nodeById(targetId)) return;
+      const data = await post('pick-files', { dir: board.folder });
+      state.inventory = data.inventory;
+      if (data.canceled) return;
+      if (!data.files.length) return toast('Nenhum arquivo encontrado.');
+      const target = nodeById(targetId);
+      if (!target) return;
+      status('Ligando referências…', 'pending');
+      const linked = placeReferences(data.files, target);
+      await save();
+      status();
+      if (linked.length)
+        toast(
+          linked.length === 1 ? 'Referência ligada ao cartão.' : `${linked.length} referências ligadas ao cartão.`,
+        );
+    });
+  }
+  async function referenceFromLink(targetId, value) {
+    const href = referenceUrl(value);
+    if (!href) return toast('Digite um link válido começando por http:// ou https://.', 'error');
+    const target = nodeById(targetId);
+    if (!target) return;
+    if (board.nodes.length >= 800 || board.edges.length >= 1200)
+      return toast('Limite de cartões ou ligações atingido.');
+    let title = 'Link de referência';
+    try {
+      title = new URL(href).hostname.replace(/^www\./, '') || title;
+    } catch {
+      /* usa o título padrão */
+    }
+    checkpoint();
+    const asset = create('nota', beside(target, 'nota'), {
+      title: title.slice(0, 200),
+      role: 'referencia',
+      text: href,
+      w: 264,
+      h: 148,
+    });
+    connect(asset, target, 'referência');
+    refresh();
+    select(nodeById(target.id));
+    reveal(asset, nodeById(target.id));
+    changed();
+    await save();
+    toast('Link ligado como referência.');
+  }
   function pasteText(text, at) {
     const paths = text
       .trim()
@@ -2626,6 +2733,30 @@
       modal.onmousedown = (e) => {
         if (e.target === modal) modal.hidden = true;
       };
+    els.refModal.onmousedown = (e) => {
+      if (e.target === els.refModal) closeReference();
+    };
+    on('RefCancel', closeReference);
+    on('RefFile', () => {
+      const id = state.refTarget;
+      closeReference();
+      if (id) referenceFromPc(id);
+    });
+    on('RefAddLink', () => {
+      const id = state.refTarget;
+      if (!id) return;
+      const href = referenceUrl(els.refUrl.value);
+      if (!href) return toast('Digite um link válido começando por http:// ou https://.', 'error');
+      closeReference();
+      referenceFromLink(id, href);
+    });
+    els.refUrl.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        el('RefAddLink').click();
+      }
+    };
     on('Folder', () => {
       const open = el('FolderPanel').hidden;
       select();
@@ -2777,6 +2908,10 @@
       if (!el('NewModal').hidden || !el('ExportModal').hidden) {
         if (key === 'escape') el('NewModal').hidden = el('ExportModal').hidden = true;
         if (key === 'enter' && e.target === el('NewName')) el('NewCreate').click();
+        return;
+      }
+      if (!el('RefModal').hidden) {
+        if (key === 'escape') closeReference();
         return;
       }
       if (!board || els.view.inert) return;

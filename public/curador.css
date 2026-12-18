@@ -993,6 +993,43 @@ body:not(.view-curador) #czHead {
   word-break: break-all;
 }
 
+.cz-ref-pc {
+  display: grid;
+  gap: 7px;
+  margin: 4px 0 12px;
+}
+
+.cz-ref-pc .btn {
+  width: 100%;
+}
+
+.cz-ref-pc p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.cz-ref-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cz-ref-or::before,
+.cz-ref-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
 .cz-prompt {
   max-height: 380px;
   margin: 0 0 10px;
